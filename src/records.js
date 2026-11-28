@@ -246,6 +246,63 @@ export async function createPriceRecord(recordData) {
 }
 
 /**
+ * Bulk create price records (used by AI flyer/receipt scanner)
+ * @param {Array<Object>} recordList - each item follows createPriceRecord's recordData shape
+ */
+export async function createPriceRecordsBulk(recordList) {
+  const user = getCurrentUser();
+  if (!user) return { data: null, error: 'ログインしてください' };
+  if (!Array.isArray(recordList) || recordList.length === 0) {
+    return { data: null, error: '登録する商品がありません' };
+  }
+
+  const today = new Date().toISOString().split('T')[0];
+  const invalidRows = [];
+  const payloads = recordList.map((rec, idx) => {
+    const withDate = { ...rec, confirmed_at: rec.confirmed_at || today };
+    const validation = validateRecordInput(withDate);
+    if (!validation.isValid) invalidRows.push({ index: idx, errors: validation.errors });
+    return {
+      user_id: user.id,
+      product_name: (withDate.product_name || '').trim(),
+      store_name: (withDate.store_name || '').trim(),
+      price: parseInt(withDate.price, 10),
+      is_tax_included: Boolean(withDate.is_tax_included),
+      is_sale: Boolean(withDate.is_sale),
+      memo: withDate.memo ? withDate.memo.trim() : '',
+      confirmed_at: withDate.confirmed_at
+    };
+  });
+
+  if (invalidRows.length > 0) {
+    return { data: null, error: '入力内容に不備があります', invalidRows };
+  }
+
+  const { isDemo } = getSupabaseCredentials();
+  const client = getSupabaseClient();
+
+  if (isDemo || !client) {
+    const now = Date.now();
+    const newRecords = payloads.map((p, i) => ({
+      ...p,
+      id: `demo-rec-${now}-${i}`,
+      created_at: new Date(now + i).toISOString()
+    }));
+    const records = getLocalMockRecords();
+    records.unshift(...newRecords);
+    saveLocalMockRecords(records);
+    return { data: newRecords, error: null };
+  }
+
+  try {
+    const { data, error } = await client.from('price_records').insert(payloads).select();
+    return { data, error: error ? error.message : null };
+  } catch (err) {
+    return { data: null, error: err.message };
+  }
+}
+
+/**
  * Update an existing price record
  */
 export async function updatePriceRecord(id, recordData) {

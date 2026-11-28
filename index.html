@@ -56,6 +56,68 @@
 
     <!-- 2. 価格登録 View -->
     <section id="view-register" class="view-section">
+      <!-- AI チラシ・レシート読み取り -->
+      <div class="card scan-card" id="scan-card">
+        <h2 class="scan-title">
+          <i data-lucide="scan-line" style="color: var(--primary);"></i>
+          チラシ・レシートをAIで読み取り
+        </h2>
+        <p class="scan-desc">撮影または画像を選ぶと、商品名と価格を自動で読み取ってまとめて登録できます。</p>
+
+        <label id="scan-select-label" class="scan-select-btn" for="scan-file-input">
+          <i data-lucide="camera"></i>
+          <span>撮影 / 画像を選択</span>
+          <input type="file" id="scan-file-input" accept="image/*" hidden />
+        </label>
+
+        <div id="scan-loading" class="scan-loading" style="display: none;" role="status" aria-live="polite">
+          <div class="scan-spinner"></div>
+          <span id="scan-loading-text">AIが読み取り中...</span>
+        </div>
+
+        <div id="scan-result" class="scan-result" style="display: none;">
+          <div class="scan-result-header">
+            <img id="scan-preview-img" class="scan-preview" alt="読み取った画像のプレビュー" />
+            <div class="scan-meta">
+              <span id="scan-type-badge" class="scan-type-badge">レシート</span>
+              <span id="scan-purchase-date" class="scan-date" style="display: none;"></span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="scan-store-name">店舗名 <span class="required-mark">*</span></label>
+            <input type="text" id="scan-store-name" class="form-input" maxlength="100" placeholder="例: イオン 〇〇店" />
+            <div id="scan-store-error" class="error-text"></div>
+          </div>
+
+          <div class="toggle-group">
+            <label id="scan-toggle-tax" class="toggle-chip">
+              <input type="checkbox" id="scan-is_tax_included" />
+              <i data-lucide="check"></i> 税込価格
+            </label>
+            <label id="scan-toggle-sale" class="toggle-chip">
+              <input type="checkbox" id="scan-is_sale" />
+              <i data-lucide="sparkles"></i> 特売・セール
+            </label>
+          </div>
+
+          <div class="scan-items-header">
+            <span>読み取った商品</span>
+            <span id="scan-item-count">0件</span>
+          </div>
+          <div id="scan-items-list" class="scan-items-list"></div>
+
+          <button type="button" id="scan-add-row-btn" class="btn-secondary scan-add-row">＋ 行を追加</button>
+
+          <div class="scan-actions">
+            <button type="button" id="scan-cancel-btn" class="btn-secondary">キャンセル</button>
+            <button type="button" id="scan-register-btn" class="btn-primary">
+              <i data-lucide="database"></i> まとめて登録
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <h2 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 16px; display: flex; align-items: center; gap: 8px;">
           <i data-lucide="plus-circle" style="color: var(--primary);"></i>

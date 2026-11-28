@@ -10,6 +10,7 @@ import {
   getTaxIncludedPrice,
   validateRecordInput
 } from './records.js';
+import { initScanner } from './components/ReceiptFlyerScanner.js';
 
 let isSignUpMode = false;
 
@@ -52,6 +53,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupSearchEvents();
   setupAuthModalEvents();
   setupEditModalEvents();
+
+  // 7. AI flyer / receipt scanner
+  initScanner({
+    showToast,
+    renderIcons,
+    requireLogin: openAuthModal,
+    onRegistered: async () => {
+      await Promise.all([loadSearchResults(), loadMyPostsView()]);
+    }
+  });
 });
 
 function renderIcons() {
