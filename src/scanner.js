@@ -82,7 +82,7 @@ async function analyzeFile(file) {
     const res = await fetch(ANALYZE_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: imageBase64, mimeType })
+      body: JSON.stringify({ imageBase64, image: imageBase64, mimeType })
     });
 
     let data;
