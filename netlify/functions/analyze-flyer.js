@@ -17,44 +17,19 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
 
-const PROMPT = `あなたは日本のスーパーマーケットのチラシ・レシートを読み取るアシスタントです。
-画像が「チラシ(flyer)」か「レシート(receipt)」かを判別し、以下のJSON構造のみを返してください。説明文は不要です。
+const PROMPT = `画像（チラシまたはレシート）から店舗名と商品一覧（商品名・価格）を読み取り、以下のJSONフォーマットのみを返してください。思考プロセスや説明文は不要です。
 
 {
-  "document_type": "flyer または receipt",
-  "store_name": "店舗名（支店名までわかれば記載、不明なら空文字）",
-  "purchase_date": "購入日（YYYY-MM-DD形式、チラシや不明なら空文字）",
+  "store_name": "店舗名",
   "items": [
-    { "product_name": "商品名（内容量や規格がわかれば含める）", "price": 198 }
+    { "item_name": "商品名", "price": 0 }
   ]
 }
 
 ルール:
-- price は円単位の整数（カンマ・円記号なし）。割引がある場合は割引後の実際の価格。
-- レシートの小計・合計・税・ポイント・値引き行・お預り・お釣りは items に含めない。
-- 価格が読み取れない商品は除外する。
-- 商品名はレシートの略称でも、わかる範囲で一般的な名称に補正する。`;
-
-const RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    document_type: { type: 'STRING', enum: ['flyer', 'receipt'] },
-    store_name: { type: 'STRING' },
-    purchase_date: { type: 'STRING' },
-    items: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          product_name: { type: 'STRING' },
-          price: { type: 'INTEGER' }
-        },
-        required: ['product_name', 'price']
-      }
-    }
-  },
-  required: ['document_type', 'store_name', 'purchase_date', 'items']
-};
+- price は円単位の整数数値（カンマや記号不要）。
+- 合計、小計、消費税、割引合計、お預り等の計算行は items に含めない。
+- 有効な商品名と価格の組み合わせのみを抽出する。`;
 
 function jsonResponse(statusCode, body) {
   return {
@@ -68,24 +43,23 @@ function jsonResponse(statusCode, body) {
  * Gemini の出力を正規化（型崩れ・不正値の除去）
  */
 function normalizeResult(raw) {
-  const docType = raw?.document_type === 'receipt' ? 'receipt' : 'flyer';
-  const date = typeof raw?.purchase_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.purchase_date)
-    ? raw.purchase_date
-    : '';
-
+  const storeName = String(raw?.store_name ?? '').trim().slice(0, 100);
   const items = Array.isArray(raw?.items)
     ? raw.items
-        .map((it) => ({
-          product_name: String(it?.product_name ?? '').trim().slice(0, 100),
-          price: Math.round(Number(String(it?.price ?? '').replace(/[^\d.]/g, '')))
-        }))
-        .filter((it) => it.product_name && Number.isFinite(it.price) && it.price >= 1)
+        .map((it) => {
+          const name = String(it?.item_name || it?.product_name || '').trim().slice(0, 100);
+          const price = Math.round(Number(String(it?.price ?? '').replace(/[^\d.]/g, '')));
+          return {
+            item_name: name,
+            product_name: name,
+            price: Number.isFinite(price) ? price : 0
+          };
+        })
+        .filter((it) => it.product_name && it.price >= 1)
     : [];
 
   return {
-    document_type: docType,
-    store_name: String(raw?.store_name ?? '').trim().slice(0, 100),
-    purchase_date: docType === 'receipt' ? date : '',
+    store_name: storeName,
     items
   };
 }
@@ -145,9 +119,10 @@ export const handler = async (event) => {
           }
         ],
         generationConfig: {
-          response_mime_type: 'application/json',
-          response_schema: RESPONSE_SCHEMA,
-          temperature: 0.1
+          thinkingConfig: {
+            thinkingBudget: 0
+          },
+          responseMimeType: 'application/json'
         }
       })
     });
