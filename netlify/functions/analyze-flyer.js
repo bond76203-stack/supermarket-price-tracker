@@ -1,13 +1,13 @@
 /**
  * Netlify Function: analyze-flyer
- * チラシ・レシート画像を Gemini API (gemini-2.5-flash) で解析し、
+ * チラシ・レシート画像を Gemini API (gemini-3.8-flash) で解析し、
  * 商品名・価格などを構造化JSONで返す。
  *
  * POST /.netlify/functions/analyze-flyer
  * Body: { "image": "<Base64 または dataURL>", "mimeType": "image/jpeg" }
  */
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL = 'gemini-3.8-flash';
 const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const MAX_BASE64_LENGTH = 8 * 1024 * 1024; // 約6MB画像相当
 
