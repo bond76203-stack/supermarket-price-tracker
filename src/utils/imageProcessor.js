@@ -2,8 +2,8 @@
  * Image resize & Base64 conversion utility for AI flyer/receipt scanning.
  */
 
-const DEFAULT_MAX_EDGE = 1800; // 縦長レシートでも文字が潰れないサイズ
-const DEFAULT_QUALITY = 0.85;
+const DEFAULT_MAX_EDGE = 1280; // 高速転送・解析のため長辺最大1280pxに最適化
+const DEFAULT_QUALITY = 0.7; // JPEG品質0.7（数百KB以内に抑制）
 
 function loadImage(file) {
   return new Promise((resolve, reject) => {
@@ -22,7 +22,7 @@ function loadImage(file) {
 }
 
 /**
- * 選択された画像ファイルをHTML5 Canvasで長辺1800px、JPEG品質0.85にリサイズし、
+ * 選択された画像ファイルをHTML5 Canvasで長辺1280px、JPEG品質0.7にリサイズ・圧縮し、
  * { imageBase64, mimeType, previewUrl } を返す。
  *
  * @param {File} file

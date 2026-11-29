@@ -77,7 +77,7 @@ async function analyzeFile(file) {
 
   try {
     const { imageBase64, mimeType, previewUrl } = await resizeAndConvertToBase64(file);
-    setLoading(true, 'AIが読み取り中...（10〜20秒ほどかかります）');
+    setLoading(true, 'AIが読み取り中...');
 
     const res = await fetch(ANALYZE_ENDPOINT, {
       method: 'POST',
@@ -104,13 +104,18 @@ async function analyzeFile(file) {
 
 function renderResult(data, previewUrl) {
   const isReceipt = data.document_type === 'receipt';
-  state = { document_type: isReceipt ? 'receipt' : 'flyer', purchase_date: data.purchase_date || '', previewUrl };
+  state = { document_type: data.document_type || 'flyer', purchase_date: data.purchase_date || '', previewUrl };
 
   $('scan-preview-img').src = previewUrl;
 
   const badge = $('scan-type-badge');
-  badge.textContent = isReceipt ? 'レシート' : 'チラシ';
-  badge.className = `scan-type-badge ${isReceipt ? 'receipt' : 'flyer'}`;
+  if (data.document_type) {
+    badge.textContent = isReceipt ? 'レシート' : 'チラシ';
+    badge.className = `scan-type-badge ${isReceipt ? 'receipt' : 'flyer'}`;
+    badge.style.display = 'inline-block';
+  } else {
+    badge.style.display = 'none';
+  }
 
   const dateEl = $('scan-purchase-date');
   if (state.purchase_date) {
@@ -149,11 +154,12 @@ function chipClass(id) {
 }
 
 function addItemRow(item) {
+  const productName = item.product_name || item.item_name || '';
   const row = document.createElement('div');
   row.className = 'scan-item-row';
   row.innerHTML = `
     <input type="text" class="form-input scan-item-name" placeholder="商品名" maxlength="100"
-      value="${escapeAttr(item.product_name)}" aria-label="商品名" />
+      value="${escapeAttr(productName)}" aria-label="商品名" />
     <div class="scan-item-price-wrap">
       <input type="number" class="form-input scan-item-price" placeholder="価格" min="1" step="1"
         inputmode="numeric" value="${escapeAttr(item.price)}" aria-label="価格（円）" />

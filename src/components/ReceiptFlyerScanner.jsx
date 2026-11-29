@@ -48,7 +48,7 @@ export default function ReceiptFlyerScanner({
 
     try {
       const { imageBase64, mimeType, previewUrl } = await resizeAndConvertToBase64(file);
-      setLoadingText('AIが読み取り中...（10〜20秒ほどかかります）');
+      setLoadingText('AIが読み取り中...');
 
       const res = await fetch(ANALYZE_ENDPOINT, {
         method: 'POST',

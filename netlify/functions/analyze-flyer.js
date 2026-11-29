@@ -17,19 +17,8 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
 
-const PROMPT = `画像（チラシまたはレシート）から店舗名と商品一覧（商品名・価格）を読み取り、以下のJSONフォーマットのみを返してください。思考プロセスや説明文は不要です。
-
-{
-  "store_name": "店舗名",
-  "items": [
-    { "item_name": "商品名", "price": 0 }
-  ]
-}
-
-ルール:
-- price は円単位の整数数値（カンマや記号不要）。
-- 合計、小計、消費税、割引合計、お預り等の計算行は items に含めない。
-- 有効な商品名と価格の組み合わせのみを抽出する。`;
+const PROMPT = `レシートまたはチラシ画像から、店名と商品名・価格（円単位の数値）を抽出し、以下のJSON形式のみを出力してください。思考・解説は一切不要です。
+{"store_name":"店名","items":[{"item_name":"商品名","price":198}]}`;
 
 function jsonResponse(statusCode, body) {
   return {
@@ -122,7 +111,9 @@ export const handler = async (event) => {
           thinkingConfig: {
             thinkingBudget: 0
           },
-          responseMimeType: 'application/json'
+          responseMimeType: 'application/json',
+          temperature: 0,
+          maxOutputTokens: 2048
         }
       })
     });
