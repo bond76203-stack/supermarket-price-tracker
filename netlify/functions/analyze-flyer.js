@@ -71,19 +71,38 @@ export const handler = async (event) => {
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody)
-    });
+    const callGemini = () =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody)
+      });
+
+    let response = await callGemini();
+    let retried = false;
+
+    // 503 の場合のみ、1000ms 待機して1回だけ再試行する
+    if (response.status === 503) {
+      console.warn('Gemini API returned 503. Retrying once after 1000ms...');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      response = await callGemini();
+      retried = true;
+    }
 
     if (!response.ok) {
       const errText = await response.text();
       console.error(`Gemini API error: ${response.status} ${errText}`);
+      const errorMessage =
+        response.status === 503 || retried
+          ? 'AIサーバーが混み合っています。少し待ってから再度お試しください（503）'
+          : `Gemini APIエラー: ${response.status}`;
       return {
         statusCode: response.status,
-        headers: { 'Access-Control-Allow-Origin': '*' },
-        body: JSON.stringify({ error: `Gemini APIエラー: ${response.status}` })
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        },
+        body: JSON.stringify({ error: errorMessage })
       };
     }
 
