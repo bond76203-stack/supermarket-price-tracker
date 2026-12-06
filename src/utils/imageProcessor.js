@@ -2,7 +2,7 @@
  * Image resize & Base64 conversion utility for AI flyer/receipt scanning.
  */
 
-const DEFAULT_MAX_EDGE = 1280; // 高速転送・解析のため長辺最大1280pxに最適化
+const DEFAULT_MAX_DIMENSION = 1280; // 高速転送・解析のため長辺最大1280pxに最適化
 const DEFAULT_QUALITY = 0.75; // JPEG品質0.75（画質とデータサイズを両立）
 
 function loadImage(file) {
@@ -26,10 +26,13 @@ function loadImage(file) {
  * { imageBase64, mimeType, previewUrl } を返す。
  *
  * @param {File} file
- * @param {{ maxEdge?: number, quality?: number }} [options]
+ * @param {{ maxDimension?: number, maxEdge?: number, quality?: number }} [options]
  * @returns {Promise<{ imageBase64: string, image: string, mimeType: string, previewUrl: string }>}
  */
-export async function resizeAndConvertToBase64(file, { maxEdge = DEFAULT_MAX_EDGE, quality = DEFAULT_QUALITY } = {}) {
+export async function resizeAndConvertToBase64(
+  file,
+  { maxDimension = DEFAULT_MAX_DIMENSION, maxEdge = maxDimension, quality = DEFAULT_QUALITY } = {}
+) {
   if (!file || !file.type.startsWith('image/')) {
     throw new Error('画像ファイルを選択してください');
   }

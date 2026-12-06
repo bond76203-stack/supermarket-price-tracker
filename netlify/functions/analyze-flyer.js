@@ -1,5 +1,5 @@
-const TOTAL_TIMEOUT_MS = 24000; // 1回目・リトライ含めて全体で最大24秒
-const PER_REQUEST_TIMEOUT_MS = 18000; // 1回の fetch は最大18秒
+const TOTAL_TIMEOUT_MS = 25000; // 1回目・リトライ含めて全体で最大25秒（Netlify Functions上限26秒ギリギリまで待機）
+const PER_REQUEST_TIMEOUT_MS = 25000; // 1回の fetch も最大25秒まで待機
 const RETRY_DELAY_MS = 1000;
 
 export const handler = async (event) => {
@@ -51,7 +51,7 @@ export const handler = async (event) => {
 
     const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
 
-    const promptText = `レシートまたはチラシ画像から店名、商品名、価格（円単位の半角数値）を読み取り、以下のJSON形式のみを出力してください。余計な解説やマークダウン記法は一切含めないでください。
+    const promptText = `画像から店名と商品名・価格(円・半角整数)のみ抽出しJSONで出力。説明不要:
 {"store_name":"店名","items":[{"item_name":"商品名","price":198}]}`;
 
     const requestBody = {
@@ -69,8 +69,11 @@ export const handler = async (event) => {
         }
       ],
       generationConfig: {
+        thinkingConfig: {
+          thinkingBudget: 0
+        },
         responseMimeType: 'application/json',
-        temperature: 0.1,
+        temperature: 0,
         maxOutputTokens: 2048
       }
     };
