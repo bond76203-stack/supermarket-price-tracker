@@ -1,4 +1,10 @@
+const TOTAL_TIMEOUT_MS = 24000; // 1回目・リトライ含めて全体で最大24秒
+const PER_REQUEST_TIMEOUT_MS = 18000; // 1回の fetch は最大18秒
+const RETRY_DELAY_MS = 1000;
+
 export const handler = async (event) => {
+  const deadline = Date.now() + TOTAL_TIMEOUT_MS;
+
   // CORS プリフライト対応
   if (event.httpMethod === 'OPTIONS') {
     return {
@@ -71,27 +77,48 @@ export const handler = async (event) => {
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
 
-    const callGemini = () =>
-      fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody)
-      });
+    const callGemini = async () => {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        const timeoutErr = new Error('Gemini API total timeout exceeded');
+        timeoutErr.name = 'AbortError';
+        throw timeoutErr;
+      }
+
+      const timeoutMs = Math.min(PER_REQUEST_TIMEOUT_MS, remainingMs);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+          signal: controller.signal
+        });
+        const rawText = await res.text();
+        return { ok: res.ok, status: res.status, rawText };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
 
     let response = await callGemini();
     let retried = false;
 
-    // 503 の場合のみ、1000ms 待機して1回だけ再試行する
+    // 503 の場合のみ、全体タイムアウトに余裕があれば 1000ms 待機して1回だけ再試行する
     if (response.status === 503) {
-      console.warn('Gemini API returned 503. Retrying once after 1000ms...');
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      response = await callGemini();
-      retried = true;
+      const remainingBeforeRetry = deadline - Date.now();
+      if (remainingBeforeRetry > RETRY_DELAY_MS + 1000) {
+        console.warn('Gemini API returned 503. Retrying once after 1000ms...');
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+        response = await callGemini();
+        retried = true;
+      }
     }
 
     if (!response.ok) {
-      const errText = await response.text();
-      console.error(`Gemini API error: ${response.status} ${errText}`);
+      console.error(`Gemini API error: ${response.status} ${response.rawText}`);
       const errorMessage =
         response.status === 503 || retried
           ? 'AIサーバーが混み合っています。少し待ってから再度お試しください（503）'
@@ -106,13 +133,16 @@ export const handler = async (event) => {
       };
     }
 
-    const data = await response.json();
+    const data = JSON.parse(response.rawText);
     const candidate = data.candidates?.[0]?.content?.parts?.[0]?.text;
 
     if (!candidate) {
       return {
         statusCode: 500,
-        headers: { 'Access-Control-Allow-Origin': '*' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        },
         body: JSON.stringify({ error: 'AIから有効な応答が得られませんでした' })
       };
     }
@@ -128,10 +158,27 @@ export const handler = async (event) => {
       body: JSON.stringify(parsedResult)
     };
   } catch (err) {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+      console.error('Gemini API request timed out:', err);
+      return {
+        statusCode: 504,
+        headers: {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*'
+        },
+        body: JSON.stringify({
+          error: 'AIの解析がタイムアウトしました。少し時間をおいて再度お試しください'
+        })
+      };
+    }
+
     console.error('Handler execution error:', err);
     return {
       statusCode: 500,
-      headers: { 'Access-Control-Allow-Origin': '*' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*'
+      },
       body: JSON.stringify({ error: `解析処理エラー: ${err.message}` })
     };
   }
