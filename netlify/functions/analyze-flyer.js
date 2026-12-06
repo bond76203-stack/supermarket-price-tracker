@@ -51,7 +51,7 @@ export const handler = async (event) => {
 
     const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
 
-    const promptText = `画像から店名と商品名・価格(円・半角整数)のみ抽出しJSONで出力。説明不要:
+    const promptText = `画像から店名と商品名・価格(円・半角整数)を抽出してください。1回の解析で抽出する商品は最大20件までとし、簡潔なJSONのみを高速に出力してください。説明不要:
 {"store_name":"店名","items":[{"item_name":"商品名","price":198}]}`;
 
     const requestBody = {
