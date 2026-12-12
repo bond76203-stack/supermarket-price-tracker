@@ -12,22 +12,49 @@
   <div class="bg-glow-1"></div>
   <div class="bg-glow-2"></div>
 
-  <!-- Application Header -->
-  <header class="app-header">
-    <div class="app-brand">
-      <div class="app-brand-icon">
-        <i data-lucide="shopping-bag"></i>
+  <!-- Sticky Top Bar: Application Header + Navigation Tabs -->
+  <div class="app-top-bar">
+    <!-- Application Header -->
+    <header class="app-header">
+      <div class="app-header-inner">
+        <div class="app-brand">
+          <div class="app-brand-icon">
+            <i data-lucide="shopping-bag"></i>
+          </div>
+          <span>スーパー底値帳</span>
+          <span id="demo-indicator" class="demo-badge" style="display: none;">Demo</span>
+        </div>
+        <div class="header-actions">
+          <button id="auth-status-btn" class="auth-header-btn">
+            <i data-lucide="user"></i>
+            <span id="auth-btn-label">ログイン</span>
+          </button>
+        </div>
       </div>
-      <span>スーパー底値帳</span>
-      <span id="demo-indicator" class="demo-badge" style="display: none;">Demo</span>
-    </div>
-    <div class="header-actions">
-      <button id="auth-status-btn" class="auth-header-btn">
-        <i data-lucide="user"></i>
-        <span id="auth-btn-label">ログイン</span>
-      </button>
-    </div>
-  </header>
+    </header>
+
+    <!-- Navigation Tab Bar -->
+    <nav class="top-nav" aria-label="メインナビゲーション">
+      <div class="top-nav-inner">
+        <button class="nav-item active" data-target="view-search">
+          <i data-lucide="search"></i>
+          <span>底値・比較</span>
+        </button>
+        <button class="nav-item" data-target="view-register">
+          <i data-lucide="plus-square"></i>
+          <span>価格登録</span>
+        </button>
+        <button class="nav-item" data-target="view-myposts">
+          <i data-lucide="list"></i>
+          <span>マイ投稿</span>
+        </button>
+        <button class="nav-item" id="nav-account-btn">
+          <i data-lucide="user"></i>
+          <span>アカウント</span>
+        </button>
+      </div>
+    </nav>
+  </div>
 
   <!-- Main View Container -->
   <main class="main-container">
@@ -361,26 +388,6 @@
     </div>
 
   </main>
-
-  <!-- Bottom Navigation Bar -->
-  <nav class="bottom-nav">
-    <button class="nav-item active" data-target="view-search">
-      <i data-lucide="search"></i>
-      <span>底値・比較</span>
-    </button>
-    <button class="nav-item" data-target="view-register">
-      <i data-lucide="plus-square"></i>
-      <span>価格登録</span>
-    </button>
-    <button class="nav-item" data-target="view-myposts">
-      <i data-lucide="list"></i>
-      <span>マイ投稿</span>
-    </button>
-    <button class="nav-item" id="nav-account-btn">
-      <i data-lucide="user"></i>
-      <span>アカウント</span>
-    </button>
-  </nav>
 
   <script type="module" src="/src/main.js"></script>
 </body>
