@@ -10,6 +10,12 @@ import {
   normalizeStandardNameKey,
   REPRESENTATIVE_STANDARD_NAMES
 } from './records.js';
+import {
+  COMMON_UNITS,
+  calculatePricePer100g,
+  formatUnitPrice,
+  normalizeWeightUnit
+} from './utils/unitPrice.js';
 import { getCurrentUser } from './auth.js';
 
 const ANALYZE_ENDPOINT = '/.netlify/functions/analyze-flyer';
@@ -82,7 +88,9 @@ export function initScanner(options = {}) {
       standard_name: '',
       needs_review: true,
       standard_name_candidates: [],
-      price: ''
+      price: '',
+      amount: '',
+      unit: ''
     });
     const rows = $('scan-items-list').querySelectorAll('.scan-item-name');
     rows[rows.length - 1]?.focus();
@@ -105,12 +113,21 @@ export function initScanner(options = {}) {
   });
 
   $('scan-items-list').addEventListener('change', (e) => {
+    const row = e.target.closest('.scan-item-row');
+    if (!row) return;
+
     if (e.target.classList.contains('scan-item-standard-select')) {
-      const row = e.target.closest('.scan-item-row');
       const selectedVal = e.target.value;
       if (selectedVal) {
         applyStandardNameToRow(row, selectedVal, { markResolved: true });
       }
+    } else if (e.target.classList.contains('scan-item-unit-select')) {
+      const unitInput = row.querySelector('.scan-item-unit');
+      if (unitInput) {
+        unitInput.value = e.target.value;
+        unitInput.classList.remove('input-error');
+      }
+      updateRowUnitPricePreview(row);
     }
   });
 
@@ -131,6 +148,14 @@ export function initScanner(options = {}) {
       if (row.dataset.needsReview === 'true' || row.dataset.hasCandidates === 'true') {
         renderRowCandidates(row);
       }
+    } else if (e.target.classList.contains('scan-item-unit')) {
+      syncRowUnitSelect(row, e.target.value);
+      updateRowUnitPricePreview(row);
+    } else if (
+      e.target.classList.contains('scan-item-amount') ||
+      e.target.classList.contains('scan-item-price')
+    ) {
+      updateRowUnitPricePreview(row);
     }
   });
 
@@ -222,7 +247,9 @@ function renderResult(data, previewUrl) {
       standard_name: '',
       needs_review: true,
       standard_name_candidates: [],
-      price: ''
+      price: '',
+      amount: '',
+      unit: ''
     });
   }
 
@@ -250,6 +277,47 @@ function buildSelectOptionsHtml(selectedValue = '') {
     })
     .join('');
   return `<option value="">候補から選択</option>${optionsHtml}`;
+}
+
+function getMatchedCommonUnit(unitValue) {
+  const trimmed = String(unitValue ?? '').trim();
+  if (!trimmed) return '';
+  const weightUnit = normalizeWeightUnit(trimmed);
+  if (weightUnit) return weightUnit;
+  const matched = COMMON_UNITS.find((u) => u === trimmed || u.toLowerCase() === trimmed.toLowerCase());
+  return matched || '';
+}
+
+function buildUnitSelectOptionsHtml(selectedValue = '') {
+  const matched = getMatchedCommonUnit(selectedValue);
+  const optionsHtml = COMMON_UNITS.map((unit) => {
+    const isSelected = matched === unit ? ' selected' : '';
+    return `<option value="${escapeAttr(unit)}"${isSelected}>${escapeHtml(unit)}</option>`;
+  }).join('');
+  return `<option value="">単位選択</option>${optionsHtml}`;
+}
+
+function syncRowUnitSelect(row, unitValue) {
+  const select = row.querySelector('.scan-item-unit-select');
+  if (!select) return;
+  select.value = getMatchedCommonUnit(unitValue);
+}
+
+function updateRowUnitPricePreview(row) {
+  const previewEl = row.querySelector('.scan-unit-price-preview');
+  if (!previewEl) return;
+  const price = row.querySelector('.scan-item-price')?.value;
+  const amount = row.querySelector('.scan-item-amount')?.value;
+  const unit = row.querySelector('.scan-item-unit')?.value;
+  const per100g = calculatePricePer100g(price, amount, unit);
+
+  if (per100g !== null) {
+    previewEl.textContent = `100gあたり 約${formatUnitPrice(per100g)}円`;
+    previewEl.style.display = 'inline-flex';
+  } else {
+    previewEl.textContent = '';
+    previewEl.style.display = 'none';
+  }
 }
 
 function buildCandidateChipsHtml(productName, standardName, aiCandidates = []) {
@@ -366,6 +434,11 @@ function applyStandardNameToRow(row, value, { markResolved = false } = {}) {
 function addItemRow(item) {
   const productName = item.product_name || item.item_name || '';
   const standardName = (item.standard_name || '').trim();
+  const amountValue =
+    item.amount !== null && item.amount !== undefined && String(item.amount).trim() !== ''
+      ? String(item.amount)
+      : '';
+  const unitValue = item.unit !== null && item.unit !== undefined ? String(item.unit).trim() : '';
   const aiCandidates = Array.isArray(item.standard_name_candidates)
     ? dedupeStandardNames(item.standard_name_candidates).slice(0, 3)
     : [];
@@ -395,6 +468,19 @@ function addItemRow(item) {
         <i data-lucide="trash-2"></i>
       </button>
     </div>
+    <div class="scan-item-unit-row">
+      <span class="scan-standard-label">内容量・単位</span>
+      <div class="scan-amount-unit-controls">
+        <input type="number" class="form-input scan-item-amount" placeholder="内容量 (例: 200)" min="0.01" step="any"
+          inputmode="decimal" value="${escapeAttr(amountValue)}" aria-label="内容量" />
+        <input type="text" class="form-input scan-item-unit" list="unit-options" placeholder="単位 (g, kg等)" maxlength="20"
+          autocomplete="off" value="${escapeAttr(unitValue)}" aria-label="単位" />
+        <select class="form-select scan-item-unit-select" aria-label="よく使う単位から選択">
+          ${buildUnitSelectOptionsHtml(unitValue)}
+        </select>
+      </div>
+      <div class="unit-price-preview scan-unit-price-preview" style="display: none;"></div>
+    </div>
     <div class="scan-item-standard-row">
       <span class="scan-standard-label">基本品名</span>
       <div class="scan-standard-controls">
@@ -412,6 +498,7 @@ function addItemRow(item) {
   `;
 
   $('scan-items-list').appendChild(row);
+  updateRowUnitPricePreview(row);
   deps.renderIcons();
   updateItemCount();
 }
@@ -474,10 +561,14 @@ async function registerAll() {
   const records = activeRows.map((r) => {
     const productName = r.querySelector('.scan-item-name').value;
     const standardName = r.querySelector('.scan-item-standard')?.value || '';
+    const amountVal = r.querySelector('.scan-item-amount')?.value ?? '';
+    const unitVal = r.querySelector('.scan-item-unit')?.value ?? '';
     return {
       product_name: productName,
       standard_name: standardName.trim() || productName.trim(),
       price: r.querySelector('.scan-item-price').value,
+      amount: amountVal,
+      unit: unitVal,
       store_name: storeName,
       is_tax_included: isTaxIncluded,
       is_sale: isSale,
@@ -500,8 +591,10 @@ async function registerAll() {
           if (errors.product_name) row.querySelector('.scan-item-name').classList.add('input-error');
           if (errors.standard_name) row.querySelector('.scan-item-standard')?.classList.add('input-error');
           if (errors.price) row.querySelector('.scan-item-price').classList.add('input-error');
+          if (errors.amount) row.querySelector('.scan-item-amount')?.classList.add('input-error');
+          if (errors.unit) row.querySelector('.scan-item-unit')?.classList.add('input-error');
         });
-        deps.showToast('赤枠の商品名・価格を確認してください');
+        deps.showToast('赤枠の商品名・価格・内容量を確認してください');
       } else {
         deps.showToast('登録に失敗しました: ' + result.error);
       }

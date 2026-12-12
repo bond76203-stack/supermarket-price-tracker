@@ -61,11 +61,18 @@ export const handler = async (event) => {
     const promptText = `画像（チラシまたはレシート）から店名・書類種別・購入日・商品情報を抽出し、JSONのみを高速に出力してください。説明不要。1回の解析で抽出する商品は最大20件まで。
 
 各商品オブジェクトの項目:
-- product_name: 画像に記載された具体的な商品名（例: "元気牛乳 1000ml"）
-- standard_name: 表記ゆれを統一し、メーカー・ブランド・容量を除いた一般的な基本品名（例: "牛乳"）
+- product_name: 画像に記載された具体的な商品名（例: "元気牛乳 1000ml", "豚こま切れ肉 200g"）
+- standard_name: 表記ゆれを統一し、メーカー・ブランド・容量を除いた一般的な基本品名（例: "牛乳", "豚こま切れ肉"）
 - needs_review: 基本品名の分類に迷う場合（略称で判別しづらい、複数の分類が考えられる等）は true、自信がある場合は false
 - standard_name_candidates: 判断に迷う場合の基本品名候補の配列（最大3件。迷わない場合は空配列 []）
 - price: 価格（円・半角整数）
+- amount: 内容量の数値（例: 250g なら 250、1.5kg なら 1.5。記載がない場合は null）
+- unit: 単位の文字列（例: "g", "kg", "個", "本", "ml", "L", "パック" など。記載がない場合は null）
+
+内容量(amount)・単位(unit)・価格(price)の抽出ルール:
+1. 「200g 298円」のように内容量と総額が書かれている場合は price: 298, amount: 200, unit: "g" として抽出する。
+2. 「100gあたり 128円」のように単価表示のみの場合は price: 128, amount: 100, unit: "g" として抽出する。
+3. 内容量や単位の記載がない場合は amount: null, unit: null とする。
 
 基本品名(standard_name)の統一ルール:
 1. ひらがな・カタカナ・漢字・全角/半角のゆれを揃える（例: 「ぎゅうにゅう」「ミルク」→「牛乳」、「たまご」「玉子」→「卵」）。
@@ -73,7 +80,7 @@ export const handler = async (event) => {
 3. 次の代表品名に該当する場合は優先してその表記に揃える: ${representativeNames}
 
 出力JSON形式:
-{"store_name":"店名","document_type":"receiptまたはflyer","purchase_date":"YYYY-MM-DDまたは空文字","items":[{"product_name":"元気牛乳 1000ml","standard_name":"牛乳","needs_review":false,"standard_name_candidates":[],"price":198}]}`;
+{"store_name":"店名","document_type":"receiptまたはflyer","purchase_date":"YYYY-MM-DDまたは空文字","items":[{"product_name":"元気牛乳 1000ml","standard_name":"牛乳","needs_review":false,"standard_name_candidates":[],"price":198,"amount":1000,"unit":"ml"}]}`;
 
     const requestBody = {
       contents: [
@@ -185,12 +192,30 @@ export const handler = async (event) => {
             .slice(0, 3);
           const needsReview = Boolean(item?.needs_review) || !standardName;
 
+          let amount = null;
+          if (item?.amount !== null && item?.amount !== undefined && String(item.amount).trim() !== '') {
+            const parsedAmount = Number(String(item.amount).normalize('NFKC').trim());
+            if (Number.isFinite(parsedAmount) && parsedAmount > 0) {
+              amount = parsedAmount;
+            }
+          }
+
+          let unit = null;
+          if (item?.unit !== null && item?.unit !== undefined) {
+            const trimmedUnit = String(item.unit).trim();
+            if (trimmedUnit) {
+              unit = trimmedUnit;
+            }
+          }
+
           return {
             product_name: productName,
             standard_name: standardName,
             needs_review: needsReview,
             standard_name_candidates: needsReview ? candidates : [],
-            price: item?.price ?? ''
+            price: item?.price ?? '',
+            amount,
+            unit
           };
         })
       : [];

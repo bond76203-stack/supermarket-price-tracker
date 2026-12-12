@@ -14,6 +14,14 @@ import {
   REPRESENTATIVE_STANDARD_NAMES
 } from './records.js';
 import { initScanner, setScannerStandardNameOptions } from './components/ReceiptFlyerScanner.js';
+import {
+  COMMON_UNITS,
+  calculatePricePer100g,
+  formatUnitPrice,
+  formatAmountAndUnit,
+  normalizeWeightUnit,
+  sortAndEvaluateGroupRecords
+} from './utils/unitPrice.js';
 
 let isSignUpMode = false;
 let standardNameOptions = {
@@ -218,6 +226,71 @@ function bindStandardNameHelper({ productInputId, standardInputId, selectId, chi
   }
 }
 
+function syncUnitSelectToInput(selectEl, unitValue) {
+  if (!selectEl) return;
+  const trimmed = String(unitValue ?? '').trim();
+  if (!trimmed) {
+    selectEl.value = '';
+    return;
+  }
+  const weightUnit = normalizeWeightUnit(trimmed);
+  if (weightUnit) {
+    selectEl.value = weightUnit;
+    return;
+  }
+  const matched = COMMON_UNITS.find((u) => u === trimmed || u.toLowerCase() === trimmed.toLowerCase());
+  selectEl.value = matched || '';
+}
+
+function updateFormUnitPricePreview({ priceInputId, amountInputId, unitInputId, previewId }) {
+  const previewEl = document.getElementById(previewId);
+  if (!previewEl) return;
+  const price = document.getElementById(priceInputId)?.value;
+  const amount = document.getElementById(amountInputId)?.value;
+  const unit = document.getElementById(unitInputId)?.value;
+  const per100g = calculatePricePer100g(price, amount, unit);
+
+  if (per100g !== null) {
+    previewEl.textContent = `100gあたり 約${formatUnitPrice(per100g)}円`;
+    previewEl.style.display = 'inline-flex';
+  } else {
+    previewEl.textContent = '';
+    previewEl.style.display = 'none';
+  }
+}
+
+function bindAmountUnitHelper({ priceInputId, amountInputId, unitInputId, unitSelectId, previewId }) {
+  const priceInput = document.getElementById(priceInputId);
+  const amountInput = document.getElementById(amountInputId);
+  const unitInput = document.getElementById(unitInputId);
+  const unitSelect = document.getElementById(unitSelectId);
+
+  const refresh = () =>
+    updateFormUnitPricePreview({ priceInputId, amountInputId, unitInputId, previewId });
+
+  if (unitSelect && unitInput) {
+    unitSelect.addEventListener('change', () => {
+      unitInput.value = unitSelect.value;
+      refresh();
+    });
+  }
+
+  if (unitInput) {
+    unitInput.addEventListener('input', () => {
+      syncUnitSelectToInput(unitSelect, unitInput.value);
+      refresh();
+    });
+  }
+
+  if (amountInput) {
+    amountInput.addEventListener('input', refresh);
+  }
+
+  if (priceInput) {
+    priceInput.addEventListener('input', refresh);
+  }
+}
+
 function renderIcons() {
   createIcons({ icons });
 }
@@ -382,14 +455,11 @@ async function loadSearchResults() {
 
   let html = '';
   grouped.forEach((group) => {
-    const itemRecords = group.records;
-
-    // Find lowest price calculated by tax-included price within the same standard_name group
-    let lowestTaxIncPrice = Infinity;
-    itemRecords.forEach((r) => {
-      const taxInc = getTaxIncludedPrice(r);
-      if (taxInc < lowestTaxIncPrice) lowestTaxIncPrice = taxInc;
-    });
+    const evaluatedGroup = sortAndEvaluateGroupRecords(group.records, getTaxIncludedPrice);
+    const isPer100gMode = evaluatedGroup.mode === 'per100g';
+    const lowestBadgeText = isPer100gMode
+      ? `底値: 100gあたり ¥${formatUnitPrice(evaluatedGroup.lowestValue)} (税込)`
+      : `底値: ¥${evaluatedGroup.lowestValue.toLocaleString()} (税込)`;
 
     html += `
       <div class="comparison-group card">
@@ -399,18 +469,54 @@ async function loadSearchResults() {
             <span>${escapeHtml(group.displayName)}</span>
           </div>
           <span class="lowest-price-badge-header">
-            <i data-lucide="crown" style="width: 14px; height: 14px;"></i> 底値: ¥${lowestTaxIncPrice.toLocaleString()} (税込)
+            <i data-lucide="crown" style="width: 14px; height: 14px;"></i> ${lowestBadgeText}
           </span>
         </div>
         <div class="records-list">
     `;
 
-    itemRecords.forEach((rec) => {
-      const taxIncPrice = getTaxIncludedPrice(rec);
-      const isLowest = taxIncPrice === lowestTaxIncPrice;
+    let renderedMixedDivider = false;
+
+    evaluatedGroup.items.forEach(({ record: rec, taxIncPrice, rawPer100g, taxIncPer100g, hasPer100g, isLowest }) => {
+      if (isPer100gMode && evaluatedGroup.hasMixedUnits && !hasPer100g && !renderedMixedDivider) {
+        renderedMixedDivider = true;
+        html += `
+          <div class="mixed-unit-divider">
+            <span>内容量(g / kg)未登録・他単位の記録（参考表示）</span>
+          </div>
+        `;
+      }
+
+      const amountUnitLabel = formatAmountAndUnit(rec.amount, rec.unit);
+      const nonComparableClass = isPer100gMode && !hasPer100g ? 'is-non-comparable' : '';
+
+      const rightPriceHtml = hasPer100g
+        ? `
+          <div class="price-card-right price-card-right--unit">
+            <div class="unit-price-heading">100gあたり</div>
+            <div class="price-display">
+              ¥${formatUnitPrice(rawPer100g)}
+            </div>
+            <div class="original-price-note">
+              ${rec.price.toLocaleString()}円 / ${escapeHtml(amountUnitLabel)}
+            </div>
+            <div class="tax-unit">${rec.is_tax_included ? '(税込)' : '(税別)'}</div>
+            ${!rec.is_tax_included ? `<div class="tax-calc-note">税込約 ¥${formatUnitPrice(taxIncPer100g)} / 100g</div>` : ''}
+          </div>
+        `
+        : `
+          <div class="price-card-right">
+            <div class="price-display">
+              ¥${rec.price.toLocaleString()}
+            </div>
+            ${amountUnitLabel ? `<div class="original-price-note">/ ${escapeHtml(amountUnitLabel)}</div>` : ''}
+            <div class="tax-unit">${rec.is_tax_included ? '(税込)' : '(税別)'}</div>
+            ${!rec.is_tax_included ? `<div class="tax-calc-note">税込約 ¥${taxIncPrice.toLocaleString()}</div>` : ''}
+          </div>
+        `;
 
       html += `
-        <div class="price-card ${isLowest ? 'is-lowest' : ''}">
+        <div class="price-card ${isLowest ? 'is-lowest' : ''} ${nonComparableClass}">
           <div class="price-card-left">
             <div class="store-name-row">
               <span>${escapeHtml(rec.store_name)}</span>
@@ -419,6 +525,7 @@ async function loadSearchResults() {
             <div class="record-product-name">
               <i data-lucide="tag" style="width: 12px; height: 12px; flex-shrink: 0;"></i>
               <span>${escapeHtml(rec.product_name)}</span>
+              ${amountUnitLabel ? `<span class="record-amount-badge">${escapeHtml(amountUnitLabel)}</span>` : ''}
             </div>
             <div class="record-meta">
               <span><i data-lucide="calendar" style="width: 12px; height: 12px; vertical-align: middle;"></i> ${rec.confirmed_at || '未設定'}</span>
@@ -427,13 +534,7 @@ async function loadSearchResults() {
             ${rec.memo ? `<div class="record-memo">${escapeHtml(rec.memo)}</div>` : ''}
           </div>
 
-          <div class="price-card-right">
-            <div class="price-display">
-              ¥${rec.price.toLocaleString()}
-            </div>
-            <div class="tax-unit">${rec.is_tax_included ? '(税込)' : '(税別)'}</div>
-            ${!rec.is_tax_included ? `<div class="tax-calc-note">税込約 ¥${taxIncPrice.toLocaleString()}</div>` : ''}
-          </div>
+          ${rightPriceHtml}
         </div>
       `;
     });
@@ -499,23 +600,40 @@ async function loadMyPostsView() {
   let html = '';
   records.forEach(rec => {
     const taxIncPrice = getTaxIncludedPrice(rec);
+    const amountUnitLabel = formatAmountAndUnit(rec.amount, rec.unit);
+    const rawPer100g = calculatePricePer100g(rec.price, rec.amount, rec.unit);
+
     html += `
       <div class="card" style="margin-bottom: 12px; padding: 14px;">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
           <div>
             <div style="font-weight: 700; font-size: 1rem; color: var(--text-main); margin-bottom: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
               <span>${escapeHtml(rec.product_name)}</span>
               <span class="standard-name-pill">${escapeHtml((rec.standard_name || '').trim() || rec.product_name)}</span>
+              ${amountUnitLabel ? `<span class="record-amount-badge">${escapeHtml(amountUnitLabel)}</span>` : ''}
             </div>
             <div style="font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
               <span>${escapeHtml(rec.store_name)}</span>
               ${rec.is_sale ? '<span class="sale-tag">特売</span>' : ''}
             </div>
           </div>
-          <div style="text-align: right;">
-            <div style="font-size: 1.25rem; font-weight: 800; color: var(--primary);">
-              ¥${rec.price.toLocaleString()}
-            </div>
+          <div style="text-align: right; flex-shrink: 0;">
+            ${
+              rawPer100g !== null
+                ? `
+                  <div class="unit-price-heading">100gあたり</div>
+                  <div style="font-size: 1.2rem; font-weight: 800; color: var(--primary);">
+                    ¥${formatUnitPrice(rawPer100g)}
+                  </div>
+                  <div class="original-price-note">${rec.price.toLocaleString()}円 / ${escapeHtml(amountUnitLabel)}</div>
+                `
+                : `
+                  <div style="font-size: 1.25rem; font-weight: 800; color: var(--primary);">
+                    ¥${rec.price.toLocaleString()}
+                  </div>
+                  ${amountUnitLabel ? `<div class="original-price-note">/ ${escapeHtml(amountUnitLabel)}</div>` : ''}
+                `
+            }
             <div style="font-size: 0.725rem; color: var(--text-muted);">${rec.is_tax_included ? '(税込)' : `(税別 / 税込約¥${taxIncPrice})`}</div>
           </div>
         </div>
@@ -578,6 +696,14 @@ function setupFormEvents() {
     chipsId: 'manual-standard-chips'
   });
 
+  bindAmountUnitHelper({
+    priceInputId: 'price',
+    amountInputId: 'amount',
+    unitInputId: 'unit',
+    unitSelectId: 'unit-select',
+    previewId: 'manual-unit-price-preview'
+  });
+
   // Toggle Chip behaviors
   const taxToggle = document.getElementById('toggle-tax');
   const taxCheckbox = document.getElementById('is_tax_included');
@@ -603,7 +729,7 @@ function setupFormEvents() {
       e.preventDefault();
 
       // Clear previous error messages
-      clearFormErrors(['product_name', 'standard_name', 'store_name', 'price', 'confirmed_at', 'memo']);
+      clearFormErrors(['product_name', 'standard_name', 'store_name', 'price', 'amount', 'unit', 'confirmed_at', 'memo']);
 
       const productName = document.getElementById('product_name').value;
       const standardNameInput = document.getElementById('standard_name').value;
@@ -612,6 +738,8 @@ function setupFormEvents() {
         standard_name: standardNameInput.trim() || productName.trim(),
         store_name: document.getElementById('store_name').value,
         price: document.getElementById('price').value,
+        amount: document.getElementById('amount').value,
+        unit: document.getElementById('unit').value,
         is_tax_included: document.getElementById('is_tax_included').checked,
         is_sale: document.getElementById('is_sale').checked,
         confirmed_at: document.getElementById('confirmed_at').value,
@@ -634,6 +762,13 @@ function setupFormEvents() {
       // Reset form
       recordForm.reset();
       document.getElementById('confirmed_at').value = new Date().toISOString().split('T')[0];
+      syncUnitSelectToInput(document.getElementById('unit-select'), '');
+      updateFormUnitPricePreview({
+        priceInputId: 'price',
+        amountInputId: 'amount',
+        unitInputId: 'unit',
+        previewId: 'manual-unit-price-preview'
+      });
       if (taxToggle && taxCheckbox) {
         taxCheckbox.checked = true;
         taxToggle.classList.add('active');
@@ -793,6 +928,14 @@ function setupEditModalEvents() {
     chipsId: 'edit-standard-chips'
   });
 
+  bindAmountUnitHelper({
+    priceInputId: 'edit-price',
+    amountInputId: 'edit-amount',
+    unitInputId: 'edit-unit',
+    unitSelectId: 'edit-unit-select',
+    previewId: 'edit-unit-price-preview'
+  });
+
   const taxToggle = document.getElementById('edit-toggle-tax');
   const taxCheckbox = document.getElementById('edit-is_tax_included');
   if (taxToggle && taxCheckbox) {
@@ -816,7 +959,7 @@ function setupEditModalEvents() {
   if (editForm) {
     editForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      clearFormErrors(['product_name', 'standard_name', 'store_name', 'price', 'confirmed_at', 'memo'], 'edit-err-');
+      clearFormErrors(['product_name', 'standard_name', 'store_name', 'price', 'amount', 'unit', 'confirmed_at', 'memo'], 'edit-err-');
 
       const id = document.getElementById('edit-id').value;
       const productName = document.getElementById('edit-product_name').value;
@@ -826,6 +969,8 @@ function setupEditModalEvents() {
         standard_name: standardNameInput.trim() || productName.trim(),
         store_name: document.getElementById('edit-store_name').value,
         price: document.getElementById('edit-price').value,
+        amount: document.getElementById('edit-amount').value,
+        unit: document.getElementById('edit-unit').value,
         is_tax_included: document.getElementById('edit-is_tax_included').checked,
         is_sale: document.getElementById('edit-is_sale').checked,
         confirmed_at: document.getElementById('edit-confirmed_at').value,
@@ -868,6 +1013,16 @@ function openEditModal(record) {
   });
   document.getElementById('edit-store_name').value = record.store_name;
   document.getElementById('edit-price').value = record.price;
+  document.getElementById('edit-amount').value =
+    record.amount !== null && record.amount !== undefined ? record.amount : '';
+  document.getElementById('edit-unit').value = record.unit || '';
+  syncUnitSelectToInput(document.getElementById('edit-unit-select'), record.unit || '');
+  updateFormUnitPricePreview({
+    priceInputId: 'edit-price',
+    amountInputId: 'edit-amount',
+    unitInputId: 'edit-unit',
+    previewId: 'edit-unit-price-preview'
+  });
 
   const taxCb = document.getElementById('edit-is_tax_included');
   const taxTg = document.getElementById('edit-toggle-tax');

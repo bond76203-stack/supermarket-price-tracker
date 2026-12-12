@@ -60,6 +60,16 @@
   <main class="main-container">
     <!-- Shared Standard Name Datalist (Products Master + Existing standard_name) -->
     <datalist id="standard-name-options"></datalist>
+    <!-- Shared Unit Options Datalist -->
+    <datalist id="unit-options">
+      <option value="g"></option>
+      <option value="kg"></option>
+      <option value="個"></option>
+      <option value="パック"></option>
+      <option value="本"></option>
+      <option value="ml"></option>
+      <option value="L"></option>
+    </datalist>
 
     <!-- Toast Notification Element -->
     <div id="toast" class="toast">
@@ -193,6 +203,51 @@
             <label class="form-label" for="price">価格 (円) <span class="required-mark">*</span></label>
             <input type="number" id="price" class="form-input" placeholder="例: 198" min="1" step="1" />
             <div id="err-price" class="error-text"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="amount">
+              内容量・単位 <span class="label-sub">（任意・g / kg 入力で100g単価を自動計算）</span>
+            </label>
+            <div class="amount-unit-controls">
+              <div class="amount-field">
+                <input
+                  type="number"
+                  id="amount"
+                  class="form-input"
+                  placeholder="例: 200, 1.5"
+                  min="0.01"
+                  step="any"
+                  inputmode="decimal"
+                  aria-label="内容量"
+                />
+              </div>
+              <div class="unit-field">
+                <input
+                  type="text"
+                  id="unit"
+                  class="form-input"
+                  list="unit-options"
+                  placeholder="単位 (g, kg等)"
+                  maxlength="20"
+                  autocomplete="off"
+                  aria-label="単位"
+                />
+                <select id="unit-select" class="form-select unit-select" aria-label="よく使う単位から選択">
+                  <option value="">単位選択</option>
+                  <option value="g">g</option>
+                  <option value="kg">kg</option>
+                  <option value="個">個</option>
+                  <option value="パック">パック</option>
+                  <option value="本">本</option>
+                  <option value="ml">ml</option>
+                  <option value="L">L</option>
+                </select>
+              </div>
+            </div>
+            <div id="manual-unit-price-preview" class="unit-price-preview" style="display: none;"></div>
+            <div id="err-amount" class="error-text"></div>
+            <div id="err-unit" class="error-text"></div>
           </div>
 
           <!-- Tax & Sale Toggles -->
@@ -357,6 +412,51 @@
             <label class="form-label" for="edit-price">価格 (円) <span class="required-mark">*</span></label>
             <input type="number" id="edit-price" class="form-input" min="1" step="1" />
             <div id="edit-err-price" class="error-text"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="edit-amount">
+              内容量・単位 <span class="label-sub">（任意・g / kg 入力で100g単価を自動計算）</span>
+            </label>
+            <div class="amount-unit-controls">
+              <div class="amount-field">
+                <input
+                  type="number"
+                  id="edit-amount"
+                  class="form-input"
+                  placeholder="例: 200, 1.5"
+                  min="0.01"
+                  step="any"
+                  inputmode="decimal"
+                  aria-label="内容量"
+                />
+              </div>
+              <div class="unit-field">
+                <input
+                  type="text"
+                  id="edit-unit"
+                  class="form-input"
+                  list="unit-options"
+                  placeholder="単位 (g, kg等)"
+                  maxlength="20"
+                  autocomplete="off"
+                  aria-label="単位"
+                />
+                <select id="edit-unit-select" class="form-select unit-select" aria-label="よく使う単位から選択">
+                  <option value="">単位選択</option>
+                  <option value="g">g</option>
+                  <option value="kg">kg</option>
+                  <option value="個">個</option>
+                  <option value="パック">パック</option>
+                  <option value="本">本</option>
+                  <option value="ml">ml</option>
+                  <option value="L">L</option>
+                </select>
+              </div>
+            </div>
+            <div id="edit-unit-price-preview" class="unit-price-preview" style="display: none;"></div>
+            <div id="edit-err-amount" class="error-text"></div>
+            <div id="edit-err-unit" class="error-text"></div>
           </div>
 
           <div class="toggle-group">

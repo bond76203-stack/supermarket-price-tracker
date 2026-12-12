@@ -1,5 +1,6 @@
 import { getSupabaseClient, getSupabaseCredentials } from './supabase.js';
 import { getCurrentUser } from './auth.js';
+import { parseAmountValue, normalizeUnitForStorage } from './utils/unitPrice.js';
 
 const LOCAL_STORAGE_RECORDS_KEY = 'supermarket_app_mock_records';
 
@@ -115,6 +116,8 @@ const INITIAL_DEMO_RECORDS = [
     standard_name: '牛乳',
     store_name: 'スーパー イオン',
     price: 198,
+    amount: 1000,
+    unit: 'ml',
     is_tax_included: false,
     is_sale: true,
     memo: '特売日（火曜市）。お一人様2本まで',
@@ -128,6 +131,8 @@ const INITIAL_DEMO_RECORDS = [
     standard_name: '牛乳',
     store_name: 'ライフ 〇〇店',
     price: 218,
+    amount: 1,
+    unit: 'L',
     is_tax_included: true,
     is_sale: false,
     memo: '通常価格。ポイント2倍デー',
@@ -141,6 +146,8 @@ const INITIAL_DEMO_RECORDS = [
     standard_name: '食パン',
     store_name: '業務スーパー',
     price: 118,
+    amount: 1,
+    unit: 'パック',
     is_tax_included: false,
     is_sale: false,
     memo: '安定して安い！',
@@ -154,9 +161,41 @@ const INITIAL_DEMO_RECORDS = [
     standard_name: '卵',
     store_name: 'スーパー イオン',
     price: 238,
+    amount: 10,
+    unit: '個',
     is_tax_included: true,
     is_sale: true,
     memo: '夕方タイムセール限定',
+    confirmed_at: new Date().toISOString().split('T')[0],
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'demo-rec-5',
+    user_id: 'demo-user-12345',
+    product_name: '国産豚こま切れ肉 250g',
+    standard_name: '豚こま切れ肉',
+    store_name: 'スーパー イオン',
+    price: 348,
+    amount: 250,
+    unit: 'g',
+    is_tax_included: true,
+    is_sale: false,
+    memo: '精肉コーナー',
+    confirmed_at: new Date().toISOString().split('T')[0],
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'demo-rec-6',
+    user_id: 'demo-user-12345',
+    product_name: '業務用 豚こま切れ肉 1kg',
+    standard_name: '豚こま切れ肉',
+    store_name: '業務スーパー',
+    price: 1180,
+    amount: 1,
+    unit: 'kg',
+    is_tax_included: true,
+    is_sale: true,
+    memo: 'ジャンボパック',
     confirmed_at: new Date().toISOString().split('T')[0],
     created_at: new Date().toISOString()
   }
@@ -165,7 +204,7 @@ const INITIAL_DEMO_RECORDS = [
 /**
  * Validate input fields according to requirements
  */
-export function validateRecordInput({ product_name, standard_name, store_name, price, memo, confirmed_at }) {
+export function validateRecordInput({ product_name, standard_name, store_name, price, amount, unit, memo, confirmed_at }) {
   const errors = {};
 
   // product_name (text, 1〜100文字)
@@ -196,6 +235,18 @@ export function validateRecordInput({ product_name, standard_name, store_name, p
     errors.price = '価格を数値で入力してください';
   } else if (!Number.isInteger(numPrice) || numPrice < 1) {
     errors.price = '価格は1以上の正の整数（整数値）で入力してください';
+  }
+
+  // amount (numeric, 任意・入力時は0より大きい数値)
+  const parsedAmount = parseAmountValue(amount);
+  if (Number.isNaN(parsedAmount)) {
+    errors.amount = '内容量は0より大きい数値で入力してください';
+  }
+
+  // unit (text, 任意・最大20文字)
+  const trimmedUnit = unit !== null && unit !== undefined ? String(unit).trim() : '';
+  if (trimmedUnit.length > 20) {
+    errors.unit = '単位は20文字以内で入力してください';
   }
 
   // memo (text, 最大500文字)
@@ -402,6 +453,8 @@ export async function createPriceRecord(recordData) {
 
   const productName = recordData.product_name.trim();
   const standardName = (recordData.standard_name || '').trim() || productName;
+  const parsedAmount = parseAmountValue(recordData.amount);
+  const normalizedUnit = normalizeUnitForStorage(recordData.unit);
 
   const payload = {
     user_id: user.id,
@@ -409,6 +462,8 @@ export async function createPriceRecord(recordData) {
     standard_name: standardName,
     store_name: recordData.store_name.trim(),
     price: parseInt(recordData.price, 10),
+    amount: Number.isNaN(parsedAmount) ? null : parsedAmount,
+    unit: normalizedUnit,
     is_tax_included: Boolean(recordData.is_tax_included),
     is_sale: Boolean(recordData.is_sale),
     memo: recordData.memo ? recordData.memo.trim() : '',
@@ -459,12 +514,16 @@ export async function createPriceRecordsBulk(recordList) {
     if (!validation.isValid) invalidRows.push({ index: idx, errors: validation.errors });
     const productName = (withDate.product_name || '').trim();
     const standardName = (withDate.standard_name || '').trim() || productName;
+    const parsedAmount = parseAmountValue(withDate.amount);
+    const normalizedUnit = normalizeUnitForStorage(withDate.unit);
     return {
       user_id: user.id,
       product_name: productName,
       standard_name: standardName,
       store_name: (withDate.store_name || '').trim(),
       price: parseInt(withDate.price, 10),
+      amount: Number.isNaN(parsedAmount) ? null : parsedAmount,
+      unit: normalizedUnit,
       is_tax_included: Boolean(withDate.is_tax_included),
       is_sale: Boolean(withDate.is_sale),
       memo: withDate.memo ? withDate.memo.trim() : '',
@@ -517,12 +576,16 @@ export async function updatePriceRecord(id, recordData) {
 
   const productName = recordData.product_name.trim();
   const standardName = (recordData.standard_name || '').trim() || productName;
+  const parsedAmount = parseAmountValue(recordData.amount);
+  const normalizedUnit = normalizeUnitForStorage(recordData.unit);
 
   const payload = {
     product_name: productName,
     standard_name: standardName,
     store_name: recordData.store_name.trim(),
     price: parseInt(recordData.price, 10),
+    amount: Number.isNaN(parsedAmount) ? null : parsedAmount,
+    unit: normalizedUnit,
     is_tax_included: Boolean(recordData.is_tax_included),
     is_sale: Boolean(recordData.is_sale),
     memo: recordData.memo ? recordData.memo.trim() : '',

@@ -9,6 +9,12 @@ import {
   normalizeStandardNameKey,
   REPRESENTATIVE_STANDARD_NAMES
 } from '../records.js';
+import {
+  COMMON_UNITS,
+  calculatePricePer100g,
+  formatUnitPrice,
+  normalizeWeightUnit
+} from '../utils/unitPrice.js';
 
 const ANALYZE_ENDPOINT = '/.netlify/functions/analyze-flyer';
 
@@ -112,7 +118,9 @@ export default function ReceiptFlyerScanner({
               needs_review: needsReview,
               show_candidates: needsReview || candidates.length > 0,
               standard_name_candidates: candidates,
-              price: it.price !== undefined ? String(it.price) : '',
+              price: it.price !== undefined && it.price !== null ? String(it.price) : '',
+              amount: it.amount !== undefined && it.amount !== null ? String(it.amount) : '',
+              unit: it.unit !== undefined && it.unit !== null ? String(it.unit).trim() : '',
               error: false
             };
           })
@@ -124,6 +132,8 @@ export default function ReceiptFlyerScanner({
               show_candidates: true,
               standard_name_candidates: [],
               price: '',
+              amount: '',
+              unit: '',
               error: false
             }
           ];
@@ -158,6 +168,8 @@ export default function ReceiptFlyerScanner({
           show_candidates: true,
           standard_name_candidates: [],
           price: '',
+          amount: '',
+          unit: '',
           error: false
         }
       ]
@@ -249,6 +261,8 @@ export default function ReceiptFlyerScanner({
         product_name: productName,
         standard_name: standardName,
         price: it.price,
+        amount: it.amount ?? '',
+        unit: it.unit ?? '',
         store_name: storeName,
         is_tax_included: isTaxIncluded,
         is_sale: isSale,
@@ -298,6 +312,11 @@ export default function ReceiptFlyerScanner({
       <datalist id="react-standard-name-options">
         {standardNameOptions.allNames.map((name) => (
           <option key={name} value={name} />
+        ))}
+      </datalist>
+      <datalist id="react-unit-options">
+        {COMMON_UNITS.map((unit) => (
+          <option key={unit} value={unit} />
         ))}
       </datalist>
 
@@ -426,6 +445,12 @@ export default function ReceiptFlyerScanner({
                 standardNameOptions.allNames.find(
                   (name) => currentStdKey && normalizeStandardNameKey(name) === currentStdKey
                 ) || '';
+              const trimmedUnit = String(it.unit ?? '').trim();
+              const matchedUnitSelectValue =
+                normalizeWeightUnit(trimmedUnit) ||
+                COMMON_UNITS.find((u) => u === trimmedUnit || u.toLowerCase() === trimmedUnit.toLowerCase()) ||
+                '';
+              const per100g = calculatePricePer100g(it.price, it.amount, it.unit);
 
               return (
                 <div key={idx} className={`scan-item-row ${isNeedsReview ? 'needs-review' : ''}`}>
@@ -474,6 +499,52 @@ export default function ReceiptFlyerScanner({
                         <path d="M8 6V4c0-1 1-2 1-2h6c1 0 1 1 1 2v2" />
                       </svg>
                     </button>
+                  </div>
+
+                  <div className="scan-item-unit-row">
+                    <span className="scan-standard-label">内容量・単位</span>
+                    <div className="scan-amount-unit-controls">
+                      <input
+                        type="number"
+                        className={`form-input scan-item-amount ${it.error ? 'input-error' : ''}`}
+                        placeholder="内容量 (例: 200)"
+                        min="0.01"
+                        step="any"
+                        inputMode="decimal"
+                        value={it.amount ?? ''}
+                        onChange={(e) => handleItemChange(idx, 'amount', e.target.value)}
+                        aria-label="内容量"
+                      />
+                      <input
+                        type="text"
+                        className={`form-input scan-item-unit ${it.error ? 'input-error' : ''}`}
+                        list="react-unit-options"
+                        placeholder="単位 (g, kg等)"
+                        maxLength={20}
+                        autoComplete="off"
+                        value={it.unit ?? ''}
+                        onChange={(e) => handleItemChange(idx, 'unit', e.target.value)}
+                        aria-label="単位"
+                      />
+                      <select
+                        className="form-select scan-item-unit-select"
+                        aria-label="よく使う単位から選択"
+                        value={matchedUnitSelectValue}
+                        onChange={(e) => handleItemChange(idx, 'unit', e.target.value)}
+                      >
+                        <option value="">単位選択</option>
+                        {COMMON_UNITS.map((unit) => (
+                          <option key={unit} value={unit}>
+                            {unit}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {per100g !== null && (
+                      <div className="unit-price-preview scan-unit-price-preview">
+                        100gあたり 約{formatUnitPrice(per100g)}円
+                      </div>
+                    )}
                   </div>
 
                   <div className="scan-item-standard-row">
