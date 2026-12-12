@@ -13,8 +13,16 @@ import {
   COMMON_UNITS,
   calculatePricePer100g,
   formatUnitPrice,
+  formatAmountAndUnit,
   normalizeWeightUnit
 } from '../utils/unitPrice.js';
+import {
+  fetchMasterData,
+  resolveStoreNameWithMaster,
+  filterStoresByQuery,
+  findProductInMaster,
+  normalizeStoreMatchKey
+} from '../masters.js';
 
 const ANALYZE_ENDPOINT = '/.netlify/functions/analyze-flyer';
 
@@ -28,6 +36,7 @@ const ANALYZE_ENDPOINT = '/.netlify/functions/analyze-flyer';
  * @param {Function} [props.onRequireLogin] ログイン要求コールバック
  */
 export default function ReceiptFlyerScanner({
+  masterData: externalMasterData,
   onRegistered,
   onToast = (msg) => alert(msg),
   onRequireLogin
@@ -35,24 +44,54 @@ export default function ReceiptFlyerScanner({
   const fileInputRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState('AIが読み取り中...');
-  const [scanResult, setScanResult] = useState(null); // { document_type, store_name, purchase_date, previewUrl, items: [] }
+  const [scanResult, setScanResult] = useState(null); // { document_type, store_name, store_matched_note, purchase_date, previewUrl, items: [] }
   const [isTaxIncluded, setIsTaxIncluded] = useState(true);
   const [isSale, setIsSale] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [storeError, setStoreError] = useState('');
+  const [fetchedMasterData, setFetchedMasterData] = useState({
+    categories: [],
+    stores: [],
+    products: []
+  });
   const [standardNameOptions, setStandardNameOptions] = useState({
     masterNames: REPRESENTATIVE_STANDARD_NAMES,
     recordNames: [],
     allNames: REPRESENTATIVE_STANDARD_NAMES
   });
 
+  const activeMasterData = {
+    categories:
+      externalMasterData?.categories?.length ? externalMasterData.categories : fetchedMasterData.categories,
+    stores:
+      externalMasterData?.stores?.length ? externalMasterData.stores : fetchedMasterData.stores,
+    products:
+      externalMasterData?.products?.length ? externalMasterData.products : fetchedMasterData.products
+  };
+
   const loadStandardOptions = async () => {
-    const opts = await fetchStandardNameOptions();
-    setStandardNameOptions({
-      masterNames: opts.masterNames?.length ? opts.masterNames : REPRESENTATIVE_STANDARD_NAMES,
-      recordNames: opts.recordNames || [],
-      allNames: opts.allNames?.length ? opts.allNames : REPRESENTATIVE_STANDARD_NAMES
+    const [opts, masters] = await Promise.all([
+      fetchStandardNameOptions(),
+      fetchMasterData()
+    ]);
+    setFetchedMasterData({
+      categories: masters.categories || [],
+      stores: masters.stores || [],
+      products: masters.products || []
     });
+    const productNames = dedupeStandardNames((masters.products || []).map((p) => p.name));
+    const masterNames = productNames.length
+      ? productNames
+      : opts.masterNames?.length
+        ? opts.masterNames
+        : REPRESENTATIVE_STANDARD_NAMES;
+    const recordNames = opts.recordNames || [];
+    setStandardNameOptions({
+      masterNames,
+      recordNames,
+      allNames: dedupeStandardNames([...masterNames, ...recordNames])
+    });
+    return masters;
   };
 
   useEffect(() => {
@@ -77,7 +116,7 @@ export default function ReceiptFlyerScanner({
     setLoadingText('画像を最適化中...');
 
     try {
-      const [{ imageBase64, mimeType, previewUrl }] = await Promise.all([
+      const [{ imageBase64, mimeType, previewUrl }, latestMasters] = await Promise.all([
         resizeAndConvertToBase64(file),
         loadStandardOptions()
       ]);
@@ -121,6 +160,8 @@ export default function ReceiptFlyerScanner({
               price: it.price !== undefined && it.price !== null ? String(it.price) : '',
               amount: it.amount !== undefined && it.amount !== null ? String(it.amount) : '',
               unit: it.unit !== undefined && it.unit !== null ? String(it.unit).trim() : '',
+              amount_auto_filled: false,
+              unit_auto_filled: false,
               error: false
             };
           })
@@ -134,13 +175,30 @@ export default function ReceiptFlyerScanner({
               price: '',
               amount: '',
               unit: '',
+              amount_auto_filled: false,
+              unit_auto_filled: false,
               error: false
             }
           ];
 
+      const storesForMatch =
+        externalMasterData?.stores?.length ? externalMasterData.stores : latestMasters?.stores || [];
+      const rawAiStore = String(data.store_name || '').trim();
+      const { storeName: resolvedStoreName, matchedStore } = resolveStoreNameWithMaster(
+        rawAiStore,
+        storesForMatch
+      );
+      const storeMatchedNote =
+        matchedStore && rawAiStore
+          ? matchedStore.full_name !== rawAiStore
+            ? `AI読み取り「${rawAiStore}」→ マスタ店舗を自動セット`
+            : 'マスタ店舗と一致しました'
+          : '';
+
       setScanResult({
         document_type: isReceipt ? 'receipt' : 'flyer',
-        store_name: data.store_name || '',
+        store_name: resolvedStoreName,
+        store_matched_note: storeMatchedNote,
         purchase_date: data.purchase_date || '',
         previewUrl,
         items
@@ -170,6 +228,8 @@ export default function ReceiptFlyerScanner({
           price: '',
           amount: '',
           unit: '',
+          amount_auto_filled: false,
+          unit_auto_filled: false,
           error: false
         }
       ]
@@ -197,6 +257,10 @@ export default function ReceiptFlyerScanner({
         const hasValue = Boolean(String(value || '').trim());
         next.needs_review = !hasValue;
         if (!hasValue) next.show_candidates = true;
+      } else if (field === 'amount') {
+        next.amount_auto_filled = false;
+      } else if (field === 'unit') {
+        next.unit_auto_filled = false;
       }
 
       newItems[index] = next;
@@ -204,17 +268,32 @@ export default function ReceiptFlyerScanner({
     });
   };
 
-  // 候補チップまたはプルダウンから基本品名を選択
+  // 候補チップまたはプルダウンから基本品名を選択（products マスタに amount/unit があれば空欄時補完）
   const handleSelectStandardName = (index, value) => {
     if (!scanResult || !value) return;
+    const matchedProduct = findProductInMaster(value, activeMasterData.products);
     setScanResult((prev) => {
       const newItems = [...prev.items];
-      newItems[index] = {
-        ...newItems[index],
+      const current = newItems[index];
+      const next = {
+        ...current,
         standard_name: value,
         needs_review: false,
         error: false
       };
+
+      if (matchedProduct && matchedProduct.amount !== null && matchedProduct.unit) {
+        if (!String(current.amount ?? '').trim() || current.amount_auto_filled) {
+          next.amount = String(matchedProduct.amount);
+          next.amount_auto_filled = true;
+        }
+        if (!String(current.unit ?? '').trim() || current.unit_auto_filled) {
+          next.unit = matchedProduct.unit;
+          next.unit_auto_filled = true;
+        }
+      }
+
+      newItems[index] = next;
       return { ...prev, items: newItems };
     });
   };
@@ -314,6 +393,11 @@ export default function ReceiptFlyerScanner({
           <option key={name} value={name} />
         ))}
       </datalist>
+      <datalist id="react-store-name-options">
+        {activeMasterData.stores.map((store) => (
+          <option key={store.id || store.full_name} value={store.full_name} />
+        ))}
+      </datalist>
       <datalist id="react-unit-options">
         {COMMON_UNITS.map((unit) => (
           <option key={unit} value={unit} />
@@ -384,18 +468,95 @@ export default function ReceiptFlyerScanner({
             <label className="form-label" htmlFor="react-scan-store-name">
               店舗名 <span className="required-mark">*</span>
             </label>
-            <input
-              id="react-scan-store-name"
-              type="text"
-              className={`form-input ${storeError ? 'input-error' : ''}`}
-              maxLength={100}
-              placeholder="例: イオン 〇〇店"
-              value={scanResult.store_name}
-              onChange={(e) => {
-                setStoreError('');
-                setScanResult({ ...scanResult, store_name: e.target.value });
-              }}
-            />
+            <div className="store-name-controls">
+              <input
+                id="react-scan-store-name"
+                type="text"
+                className={`form-input ${storeError ? 'input-error' : ''}`}
+                list="react-store-name-options"
+                maxLength={100}
+                autoComplete="off"
+                placeholder="例: サンエー 浦添西海岸パルコシティ店"
+                value={scanResult.store_name}
+                onChange={(e) => {
+                  setStoreError('');
+                  setScanResult({
+                    ...scanResult,
+                    store_name: e.target.value,
+                    store_matched_note: ''
+                  });
+                }}
+              />
+              <select
+                className="form-select store-name-select"
+                aria-label="登録済み店舗から選択"
+                value={
+                  activeMasterData.stores.find(
+                    (s) =>
+                      normalizeStoreMatchKey(s.full_name) ===
+                      normalizeStoreMatchKey(scanResult.store_name)
+                  )?.full_name || ''
+                }
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  setStoreError('');
+                  setScanResult({
+                    ...scanResult,
+                    store_name: e.target.value,
+                    store_matched_note: ''
+                  });
+                }}
+              >
+                <option value="">店舗を選択</option>
+                {activeMasterData.stores.map((store) => (
+                  <option key={store.id || store.full_name} value={store.full_name}>
+                    {store.full_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {scanResult.store_matched_note && (
+              <div className="master-match-note">{scanResult.store_matched_note}</div>
+            )}
+            {activeMasterData.stores.length > 0 && (() => {
+              const currentStoreKey = normalizeStoreMatchKey(scanResult.store_name);
+              const filteredStores = filterStoresByQuery(
+                activeMasterData.stores,
+                scanResult.store_name,
+                8
+              );
+              const storeChips =
+                filteredStores.length > 0 ? filteredStores : activeMasterData.stores.slice(0, 8);
+              return (
+                <div className="form-candidate-chips" style={{ display: 'flex' }}>
+                  <span className="candidate-group-label">よく使う店舗（タップで選択）:</span>
+                  <div className="candidate-chips-list">
+                    {storeChips.map((store) => {
+                      const isActive =
+                        Boolean(currentStoreKey) &&
+                        normalizeStoreMatchKey(store.full_name) === currentStoreKey;
+                      return (
+                        <button
+                          key={store.id || store.full_name}
+                          type="button"
+                          className={`candidate-chip store-candidate ${isActive ? 'active' : ''}`}
+                          onClick={() => {
+                            setStoreError('');
+                            setScanResult({
+                              ...scanResult,
+                              store_name: store.full_name,
+                              store_matched_note: ''
+                            });
+                          }}
+                        >
+                          {store.full_name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             {storeError && <div className="error-text">{storeError}</div>}
           </div>
 
@@ -612,6 +773,11 @@ export default function ReceiptFlyerScanner({
                               const isActive =
                                 Boolean(currentStdKey) &&
                                 normalizeStandardNameKey(cand) === currentStdKey;
+                              const prod = findProductInMaster(cand, activeMasterData.products);
+                              const volHint =
+                                prod && prod.amount !== null && prod.unit
+                                  ? formatAmountAndUnit(prod.amount, prod.unit)
+                                  : '';
                               return (
                                 <button
                                   key={cand}
@@ -620,6 +786,7 @@ export default function ReceiptFlyerScanner({
                                   onClick={() => handleSelectStandardName(idx, cand)}
                                 >
                                   {cand}
+                                  {volHint && <span className="chip-unit-hint">{volHint}</span>}
                                 </button>
                               );
                             })}

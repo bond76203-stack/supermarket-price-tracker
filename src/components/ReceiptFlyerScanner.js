@@ -5,5 +5,6 @@
 export {
   initScanner,
   initScanner as initReceiptFlyerScanner,
-  setScannerStandardNameOptions
+  setScannerStandardNameOptions,
+  setScannerMasterData
 } from '../scanner.js';

@@ -14,8 +14,16 @@ import {
   COMMON_UNITS,
   calculatePricePer100g,
   formatUnitPrice,
+  formatAmountAndUnit,
   normalizeWeightUnit
 } from './utils/unitPrice.js';
+import {
+  fetchMasterData,
+  resolveStoreNameWithMaster,
+  filterStoresByQuery,
+  findProductInMaster,
+  normalizeStoreMatchKey
+} from './masters.js';
 import { getCurrentUser } from './auth.js';
 
 const ANALYZE_ENDPOINT = '/.netlify/functions/analyze-flyer';
@@ -26,6 +34,11 @@ let standardNameOptions = {
   masterNames: [...REPRESENTATIVE_STANDARD_NAMES],
   recordNames: [],
   allNames: [...REPRESENTATIVE_STANDARD_NAMES]
+};
+let masterData = {
+  categories: [],
+  stores: [],
+  products: []
 };
 
 const $ = (id) => document.getElementById(id);
@@ -56,10 +69,108 @@ export function setScannerStandardNameOptions(options) {
   };
 }
 
+export function setScannerMasterData(data) {
+  if (!data) return;
+  masterData = {
+    categories: Array.isArray(data.categories) ? data.categories : [],
+    stores: Array.isArray(data.stores) ? data.stores : [],
+    products: Array.isArray(data.products) ? data.products : []
+  };
+  populateScanStoreOptions();
+}
+
 async function ensureStandardNameOptions() {
-  const options = await fetchStandardNameOptions();
-  setScannerStandardNameOptions(options);
+  const [options, fetchedMasters] = await Promise.all([
+    fetchStandardNameOptions(),
+    fetchMasterData()
+  ]);
+  setScannerMasterData(fetchedMasters);
+  const productNames = dedupeStandardNames(fetchedMasters.products.map((p) => p.name));
+  const masterNames = productNames.length
+    ? productNames
+    : options.masterNames?.length
+      ? options.masterNames
+      : [...REPRESENTATIVE_STANDARD_NAMES];
+  const recordNames = options.recordNames || [];
+  setScannerStandardNameOptions({
+    masterNames,
+    recordNames,
+    allNames: dedupeStandardNames([...masterNames, ...recordNames])
+  });
   return standardNameOptions;
+}
+
+function populateScanStoreOptions() {
+  const selectEl = $('scan-store-name-select');
+  const inputEl = $('scan-store-name');
+  if (selectEl) {
+    const currentKey = normalizeStoreMatchKey(inputEl?.value || '');
+    const optionsHtml = masterData.stores
+      .map((store) => {
+        const isSelected =
+          currentKey && normalizeStoreMatchKey(store.full_name) === currentKey ? ' selected' : '';
+        return `<option value="${escapeAttr(store.full_name)}"${isSelected}>${escapeHtml(store.full_name)}</option>`;
+      })
+      .join('');
+    selectEl.innerHTML = `<option value="">店舗を選択</option>${optionsHtml}`;
+  }
+  renderScanStoreChips();
+}
+
+function syncScanStoreSelect(storeValue) {
+  const selectEl = $('scan-store-name-select');
+  if (!selectEl) return;
+  const key = normalizeStoreMatchKey(storeValue);
+  let matched = '';
+  for (const opt of selectEl.options) {
+    if (opt.value && normalizeStoreMatchKey(opt.value) === key) {
+      matched = opt.value;
+      break;
+    }
+  }
+  selectEl.value = matched;
+}
+
+function renderScanStoreChips() {
+  const chipsContainer = $('scan-store-chips');
+  const storeInput = $('scan-store-name');
+  if (!chipsContainer) return;
+
+  if (!masterData.stores || masterData.stores.length === 0) {
+    chipsContainer.style.display = 'none';
+    chipsContainer.innerHTML = '';
+    return;
+  }
+
+  const currentVal = (storeInput?.value || '').trim();
+  const currentKey = normalizeStoreMatchKey(currentVal);
+  const filtered = filterStoresByQuery(masterData.stores, currentVal, 8);
+  const listToRender = filtered.length > 0 ? filtered : masterData.stores.slice(0, 8);
+
+  const buttonsHtml = listToRender
+    .map((store) => {
+      const isActive = currentKey && normalizeStoreMatchKey(store.full_name) === currentKey;
+      return `<button type="button" class="candidate-chip store-candidate ${isActive ? 'active' : ''}" data-store="${escapeAttr(store.full_name)}">${escapeHtml(store.full_name)}</button>`;
+    })
+    .join('');
+
+  chipsContainer.innerHTML = `
+    <span class="candidate-group-label">よく使う店舗（タップで選択）:</span>
+    <div class="candidate-chips-list">${buttonsHtml}</div>
+  `;
+  chipsContainer.style.display = 'flex';
+}
+
+function setScanStoreMatchedNote(message = '') {
+  const noteEl = $('scan-store-matched-note');
+  if (!noteEl) return;
+  if (message) {
+    noteEl.textContent = message;
+    noteEl.style.display = 'inline-flex';
+  } else {
+    noteEl.textContent = '';
+    noteEl.style.display = 'none';
+  }
 }
 
 export function initScanner(options = {}) {
@@ -69,6 +180,47 @@ export function initScanner(options = {}) {
   if (!fileInput) return;
 
   ensureStandardNameOptions();
+
+  const scanStoreInput = $('scan-store-name');
+  const scanStoreSelect = $('scan-store-name-select');
+  const scanStoreChips = $('scan-store-chips');
+
+  if (scanStoreInput) {
+    scanStoreInput.addEventListener('input', () => {
+      scanStoreInput.classList.remove('input-error');
+      $('scan-store-error').textContent = '';
+      setScanStoreMatchedNote('');
+      syncScanStoreSelect(scanStoreInput.value);
+      renderScanStoreChips();
+    });
+  }
+
+  if (scanStoreSelect && scanStoreInput) {
+    scanStoreSelect.addEventListener('change', () => {
+      if (scanStoreSelect.value) {
+        scanStoreInput.value = scanStoreSelect.value;
+        scanStoreInput.classList.remove('input-error');
+        $('scan-store-error').textContent = '';
+        setScanStoreMatchedNote('');
+        renderScanStoreChips();
+      }
+    });
+  }
+
+  if (scanStoreChips && scanStoreInput) {
+    scanStoreChips.addEventListener('click', (e) => {
+      const chip = e.target.closest('.store-candidate');
+      if (!chip) return;
+      const storeName = chip.dataset.store || '';
+      if (!storeName) return;
+      scanStoreInput.value = storeName;
+      scanStoreInput.classList.remove('input-error');
+      $('scan-store-error').textContent = '';
+      setScanStoreMatchedNote('');
+      syncScanStoreSelect(storeName);
+      renderScanStoreChips();
+    });
+  }
 
   fileInput.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -127,6 +279,7 @@ export function initScanner(options = {}) {
         unitInput.value = e.target.value;
         unitInput.classList.remove('input-error');
       }
+      row.dataset.unitAutoFilled = 'false';
       updateRowUnitPricePreview(row);
     }
   });
@@ -149,12 +302,13 @@ export function initScanner(options = {}) {
         renderRowCandidates(row);
       }
     } else if (e.target.classList.contains('scan-item-unit')) {
+      row.dataset.unitAutoFilled = 'false';
       syncRowUnitSelect(row, e.target.value);
       updateRowUnitPricePreview(row);
-    } else if (
-      e.target.classList.contains('scan-item-amount') ||
-      e.target.classList.contains('scan-item-price')
-    ) {
+    } else if (e.target.classList.contains('scan-item-amount')) {
+      row.dataset.amountAutoFilled = 'false';
+      updateRowUnitPricePreview(row);
+    } else if (e.target.classList.contains('scan-item-price')) {
       updateRowUnitPricePreview(row);
     }
   });
@@ -232,7 +386,22 @@ function renderResult(data, previewUrl) {
     dateEl.style.display = 'none';
   }
 
-  $('scan-store-name').value = data.store_name || '';
+  const rawAiStore = String(data.store_name || '').trim();
+  const { storeName: resolvedStoreName, matchedStore } = resolveStoreNameWithMaster(
+    rawAiStore,
+    masterData.stores
+  );
+  $('scan-store-name').value = resolvedStoreName;
+  populateScanStoreOptions();
+  if (matchedStore && rawAiStore) {
+    setScanStoreMatchedNote(
+      matchedStore.full_name !== rawAiStore
+        ? `AI読み取り「${rawAiStore}」→ マスタ店舗を自動セット`
+        : 'マスタ店舗と一致しました'
+    );
+  } else {
+    setScanStoreMatchedNote('');
+  }
 
   // Defaults: receipts are tax-included actual prices; flyers are usually sale prices
   setChip('scan-toggle-tax', isReceipt);
@@ -353,7 +522,10 @@ function buildCandidateChipsHtml(productName, standardName, aiCandidates = []) {
     const masterButtons = masterSuggestions
       .map((cand) => {
         const isActive = currentKey && normalizeStandardNameKey(cand) === currentKey;
-        return `<button type="button" class="candidate-chip master-candidate ${isActive ? 'active' : ''}" data-value="${escapeAttr(cand)}">${escapeHtml(cand)}</button>`;
+        const prod = findProductInMaster(cand, masterData.products);
+        const volHint = prod && prod.amount !== null && prod.unit ? formatAmountAndUnit(prod.amount, prod.unit) : '';
+        const hintHtml = volHint ? `<span class="chip-unit-hint">${escapeHtml(volHint)}</span>` : '';
+        return `<button type="button" class="candidate-chip master-candidate ${isActive ? 'active' : ''}" data-value="${escapeAttr(cand)}">${escapeHtml(cand)}${hintHtml}</button>`;
       })
       .join('');
     html += `
@@ -419,6 +591,34 @@ function syncRowStandardControls(row, value) {
   });
 }
 
+function applyProductMasterDefaultsToRow(row, standardName) {
+  const matchedProduct = findProductInMaster(standardName, masterData.products);
+  if (!matchedProduct || matchedProduct.amount === null || !matchedProduct.unit) return;
+
+  const amountInput = row.querySelector('.scan-item-amount');
+  const unitInput = row.querySelector('.scan-item-unit');
+  let changed = false;
+
+  if (amountInput && (!amountInput.value.trim() || row.dataset.amountAutoFilled === 'true')) {
+    amountInput.value = String(matchedProduct.amount);
+    amountInput.classList.remove('input-error');
+    row.dataset.amountAutoFilled = 'true';
+    changed = true;
+  }
+
+  if (unitInput && (!unitInput.value.trim() || row.dataset.unitAutoFilled === 'true')) {
+    unitInput.value = matchedProduct.unit;
+    unitInput.classList.remove('input-error');
+    row.dataset.unitAutoFilled = 'true';
+    syncRowUnitSelect(row, matchedProduct.unit);
+    changed = true;
+  }
+
+  if (changed) {
+    updateRowUnitPricePreview(row);
+  }
+}
+
 function applyStandardNameToRow(row, value, { markResolved = false } = {}) {
   const input = row.querySelector('.scan-item-standard');
   if (!input) return;
@@ -428,6 +628,7 @@ function applyStandardNameToRow(row, value, { markResolved = false } = {}) {
     setRowReviewState(row, false);
   }
   syncRowStandardControls(row, value);
+  applyProductMasterDefaultsToRow(row, value);
   updateItemCount();
 }
 
@@ -523,6 +724,9 @@ function resetScanner() {
   $('scan-items-list').innerHTML = '';
   $('scan-store-name').value = '';
   $('scan-store-error').textContent = '';
+  syncScanStoreSelect('');
+  setScanStoreMatchedNote('');
+  renderScanStoreChips();
 }
 
 async function registerAll() {

@@ -60,6 +60,8 @@
   <main class="main-container">
     <!-- Shared Standard Name Datalist (Products Master + Existing standard_name) -->
     <datalist id="standard-name-options"></datalist>
+    <!-- Shared Store Name Datalist (Stores Master) -->
+    <datalist id="store-name-options"></datalist>
     <!-- Shared Unit Options Datalist -->
     <datalist id="unit-options">
       <option value="g"></option>
@@ -125,7 +127,22 @@
 
           <div class="form-group">
             <label class="form-label" for="scan-store-name">店舗名 <span class="required-mark">*</span></label>
-            <input type="text" id="scan-store-name" class="form-input" maxlength="100" placeholder="例: イオン 〇〇店" />
+            <div class="store-name-controls">
+              <input
+                type="text"
+                id="scan-store-name"
+                class="form-input"
+                list="store-name-options"
+                maxlength="100"
+                autocomplete="off"
+                placeholder="例: サンエー 浦添西海岸パルコシティ店"
+              />
+              <select id="scan-store-name-select" class="form-select store-name-select" aria-label="登録済み店舗から選択">
+                <option value="">店舗を選択</option>
+              </select>
+            </div>
+            <div id="scan-store-matched-note" class="master-match-note" style="display: none;"></div>
+            <div id="scan-store-chips" class="form-candidate-chips" style="display: none;"></div>
             <div id="scan-store-error" class="error-text"></div>
           </div>
 
@@ -174,6 +191,7 @@
             <label class="form-label" for="standard_name">
               基本品名 <span class="label-sub">（底値比較・集約用）</span>
             </label>
+            <div id="manual-category-filter" class="category-filter-wrap" style="display: none;"></div>
             <div class="standard-name-controls">
               <input
                 type="text"
@@ -189,13 +207,28 @@
               </select>
             </div>
             <div id="manual-standard-chips" class="form-candidate-chips" style="display: none;"></div>
-            <div class="field-help-text">候補から選ぶか、リストにない場合は新しい基本品名を直接入力できます</div>
+            <div class="field-help-text">カテゴリ絞り込みや候補から選ぶか、新しい基本品名を直接入力できます</div>
             <div id="err-standard_name" class="error-text"></div>
           </div>
 
           <div class="form-group">
             <label class="form-label" for="store_name">店舗名 <span class="required-mark">*</span></label>
-            <input type="text" id="store_name" class="form-input" placeholder="例: イオン 〇〇店, ライフ" maxlength="100" />
+            <div class="store-name-controls">
+              <input
+                type="text"
+                id="store_name"
+                class="form-input"
+                list="store-name-options"
+                placeholder="例: サンエー 浦添西海岸パルコシティ店"
+                maxlength="100"
+                autocomplete="off"
+              />
+              <select id="store_name-select" class="form-select store-name-select" aria-label="登録済み店舗から選択">
+                <option value="">店舗を選択</option>
+              </select>
+            </div>
+            <div id="manual-store-chips" class="form-candidate-chips" style="display: none;"></div>
+            <div class="field-help-text">マスタの店舗から選ぶか、新しい店舗名をそのまま入力できます</div>
             <div id="err-store_name" class="error-text"></div>
           </div>
 
@@ -383,6 +416,7 @@
             <label class="form-label" for="edit-standard_name">
               基本品名 <span class="label-sub">（底値比較・集約用）</span>
             </label>
+            <div id="edit-category-filter" class="category-filter-wrap" style="display: none;"></div>
             <div class="standard-name-controls">
               <input
                 type="text"
@@ -398,13 +432,27 @@
               </select>
             </div>
             <div id="edit-standard-chips" class="form-candidate-chips" style="display: none;"></div>
-            <div class="field-help-text">候補から選ぶか、リストにない場合は新しい基本品名を直接入力できます</div>
+            <div class="field-help-text">カテゴリ絞り込みや候補から選ぶか、新しい基本品名を直接入力できます</div>
             <div id="edit-err-standard_name" class="error-text"></div>
           </div>
 
           <div class="form-group">
             <label class="form-label" for="edit-store_name">店舗名 <span class="required-mark">*</span></label>
-            <input type="text" id="edit-store_name" class="form-input" maxlength="100" />
+            <div class="store-name-controls">
+              <input
+                type="text"
+                id="edit-store_name"
+                class="form-input"
+                list="store-name-options"
+                maxlength="100"
+                autocomplete="off"
+                placeholder="例: サンエー 浦添西海岸パルコシティ店"
+              />
+              <select id="edit-store_name-select" class="form-select store-name-select" aria-label="登録済み店舗から選択">
+                <option value="">店舗を選択</option>
+              </select>
+            </div>
+            <div id="edit-store-chips" class="form-candidate-chips" style="display: none;"></div>
             <div id="edit-err-store_name" class="error-text"></div>
           </div>
 
