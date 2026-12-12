@@ -65,7 +65,6 @@ const FORM_FIELD_CONFIGS = {
     categoryContainerId: 'manual-category-filter',
     productInputId: 'product_name',
     standardInputId: 'standard_name',
-    standardSelectId: 'standard_name-select',
     standardChipsId: 'manual-standard-chips',
     storeInputId: 'store_name',
     storeSelectId: 'store_name-select',
@@ -81,7 +80,6 @@ const FORM_FIELD_CONFIGS = {
     categoryContainerId: 'edit-category-filter',
     productInputId: 'edit-product_name',
     standardInputId: 'edit-standard_name',
-    standardSelectId: 'edit-standard_name-select',
     standardChipsId: 'edit-standard-chips',
     storeInputId: 'edit-store_name',
     storeSelectId: 'edit-store_name-select',
@@ -94,17 +92,76 @@ const FORM_FIELD_CONFIGS = {
   }
 };
 
+let manualFormDirty = false;
+
+function shouldShowDeveloperSupabaseConfig() {
+  if (import.meta.env.DEV) return true;
+  const envUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
+  const envAnonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const hasValidEnv = Boolean(envUrl && envAnonKey && !envUrl.includes('your-project-ref'));
+  return !hasValidEnv;
+}
+
+function resetManualRegisterForm() {
+  const recordForm = document.getElementById('record-form');
+  if (recordForm) {
+    recordForm.reset();
+  }
+  const fieldsToClear = ['product_name', 'standard_name', 'store_name', 'price', 'amount', 'unit', 'memo'];
+  fieldsToClear.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const dateInput = document.getElementById('confirmed_at');
+  if (dateInput) dateInput.value = new Date().toISOString().split('T')[0];
+
+  formAssistState.manual.selectedCategoryId = '';
+  formAssistState.manual.amountAutoFilled = false;
+  formAssistState.manual.unitAutoFilled = false;
+  manualFormDirty = false;
+
+  syncUnitSelectToInput(document.getElementById('unit-select'), '');
+  syncStoreSelectToInput(document.getElementById('store_name-select'), '');
+  updateFormUnitPricePreview({
+    priceInputId: 'price',
+    amountInputId: 'amount',
+    unitInputId: 'unit',
+    previewId: 'manual-unit-price-preview'
+  });
+
+  const taxToggle = document.getElementById('toggle-tax');
+  const taxCheckbox = document.getElementById('is_tax_included');
+  if (taxToggle && taxCheckbox) {
+    taxCheckbox.checked = true;
+    taxToggle.classList.add('active');
+  }
+  const saleToggle = document.getElementById('toggle-sale');
+  const saleCheckbox = document.getElementById('is_sale');
+  if (saleToggle && saleCheckbox) {
+    saleCheckbox.checked = false;
+    saleToggle.classList.remove('active-sale');
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   // 1. Initialize Lucide Icons
   renderIcons();
 
-  // 2. Set default date picker to today
-  const today = new Date().toISOString().split('T')[0];
-  const dateInput = document.getElementById('confirmed_at');
-  if (dateInput) dateInput.value = today;
+  // 2. Ensure manual registration form starts cleanly with empty inputs and today's date
+  resetManualRegisterForm();
 
-  // 3. Setup Supabase Config Modal values
+  // 3. Setup Supabase Config Modal (developer-only in production unless env is unconfigured)
   const { url, anonKey, isDemo } = getSupabaseCredentials();
+  const cfgSection = document.getElementById('supabase-config-section');
+  const showDevConfig = shouldShowDeveloperSupabaseConfig();
+  if (cfgSection) {
+    if (showDevConfig) {
+      cfgSection.style.display = 'block';
+    } else {
+      cfgSection.remove();
+    }
+  }
+
   const cfgUrl = document.getElementById('cfg-url');
   const cfgAnon = document.getElementById('cfg-anon');
   const cfgDemo = document.getElementById('cfg-demo-mode');
@@ -186,33 +243,6 @@ async function refreshStandardNameOptions() {
   populateStoreNameUI();
 }
 
-function getStandardNamesForForm(formKey) {
-  const selectedCatId = formAssistState[formKey]?.selectedCategoryId || '';
-  if (selectedCatId && masterData.products.length > 0) {
-    const filteredProducts = filterProductsByCategory(masterData.products, selectedCatId);
-    return dedupeStandardNames(filteredProducts.map((p) => p.name));
-  }
-  return standardNameOptions.allNames;
-}
-
-function populateStandardNameSelectForForm(formKey) {
-  const cfg = FORM_FIELD_CONFIGS[formKey];
-  if (!cfg) return;
-  const select = document.getElementById(cfg.standardSelectId);
-  const input = document.getElementById(cfg.standardInputId);
-  if (!select) return;
-
-  const currentKey = normalizeStandardNameKey(input?.value || '');
-  const names = getStandardNamesForForm(formKey);
-  const optionsHtml = names
-    .map((name) => {
-      const selected = currentKey && normalizeStandardNameKey(name) === currentKey ? ' selected' : '';
-      return `<option value="${escapeHtml(name)}"${selected}>${escapeHtml(name)}</option>`;
-    })
-    .join('');
-  select.innerHTML = `<option value="">候補から選択</option>${optionsHtml}`;
-}
-
 function renderCategoryFilterForForm(formKey) {
   const cfg = FORM_FIELD_CONFIGS[formKey];
   if (!cfg) return;
@@ -251,10 +281,9 @@ function populateStandardNameUI() {
       .join('');
   }
 
-  // 2. Category filters, select dropdowns, and candidate chips for manual & edit forms
+  // 2. Category filters and candidate chips for manual & edit forms
   ['manual', 'edit'].forEach((formKey) => {
     renderCategoryFilterForForm(formKey);
-    populateStandardNameSelectForForm(formKey);
     renderFormStandardChips(formKey);
   });
 }
@@ -369,19 +398,6 @@ function bindStoreNameHelper(formKey) {
   }
 }
 
-function syncSelectToInput(selectEl, value) {
-  if (!selectEl) return;
-  const key = normalizeStandardNameKey(value);
-  let matched = '';
-  for (const opt of selectEl.options) {
-    if (opt.value && normalizeStandardNameKey(opt.value) === key) {
-      matched = opt.value;
-      break;
-    }
-  }
-  selectEl.value = matched;
-}
-
 function applyProductMasterDefaultsToForm(formKey, standardName) {
   const cfg = FORM_FIELD_CONFIGS[formKey];
   const state = formAssistState[formKey];
@@ -441,8 +457,8 @@ function renderFormStandardChips(formKey) {
     const candidateNames = dedupeStandardNames(filteredProducts.map((p) => p.name));
     suggestions =
       productVal || standardVal
-        ? suggestMasterCandidates(productVal, standardVal, candidateNames, 12)
-        : candidateNames.slice(0, 12);
+        ? suggestMasterCandidates(productVal, standardVal, candidateNames, 24)
+        : candidateNames.slice(0, 24);
   } else {
     suggestions = suggestMasterCandidates(
       productVal,
@@ -482,7 +498,6 @@ function bindStandardNameHelper(formKey) {
   const categoryEl = document.getElementById(cfg.categoryContainerId);
   const productInput = document.getElementById(cfg.productInputId);
   const standardInput = document.getElementById(cfg.standardInputId);
-  const selectEl = document.getElementById(cfg.standardSelectId);
   const chipsEl = document.getElementById(cfg.standardChipsId);
 
   if (categoryEl) {
@@ -491,24 +506,12 @@ function bindStandardNameHelper(formKey) {
       if (!btn) return;
       formAssistState[formKey].selectedCategoryId = btn.dataset.categoryId || '';
       renderCategoryFilterForForm(formKey);
-      populateStandardNameSelectForForm(formKey);
       renderFormStandardChips(formKey);
-    });
-  }
-
-  if (selectEl && standardInput) {
-    selectEl.addEventListener('change', () => {
-      if (selectEl.value) {
-        standardInput.value = selectEl.value;
-        applyProductMasterDefaultsToForm(formKey, selectEl.value);
-        renderFormStandardChips(formKey);
-      }
     });
   }
 
   if (standardInput) {
     standardInput.addEventListener('input', () => {
-      syncSelectToInput(selectEl, standardInput.value);
       applyProductMasterDefaultsToForm(formKey, standardInput.value);
       renderFormStandardChips(formKey);
     });
@@ -526,7 +529,7 @@ function bindStandardNameHelper(formKey) {
       if (!chip) return;
       const val = chip.dataset.value || '';
       standardInput.value = val;
-      syncSelectToInput(selectEl, val);
+      if (formKey === 'manual') manualFormDirty = true;
       applyProductMasterDefaultsToForm(formKey, val);
       renderFormStandardChips(formKey);
     });
@@ -690,7 +693,12 @@ function setupTabNavigation() {
       });
 
       if (targetId === 'view-search') loadSearchResults();
-      if (targetId === 'view-register') refreshStandardNameOptions();
+      if (targetId === 'view-register') {
+        if (!manualFormDirty) {
+          resetManualRegisterForm();
+        }
+        refreshStandardNameOptions();
+      }
       if (targetId === 'view-myposts') loadMyPostsView();
     });
   });
@@ -1014,6 +1022,24 @@ function setupFormEvents() {
   bindStoreNameHelper('manual');
   bindAmountUnitHelper('manual');
 
+  if (recordForm) {
+    recordForm.addEventListener('input', () => {
+      manualFormDirty = true;
+    });
+    recordForm.addEventListener('change', () => {
+      manualFormDirty = true;
+    });
+  }
+
+  window.addEventListener('pageshow', () => {
+    if (!manualFormDirty) {
+      resetManualRegisterForm();
+      renderCategoryFilterForForm('manual');
+      renderFormStandardChips('manual');
+      renderFormStoreChips('manual');
+    }
+  });
+
   // Toggle Chip behaviors
   const taxToggle = document.getElementById('toggle-tax');
   const taxCheckbox = document.getElementById('is_tax_included');
@@ -1069,28 +1095,8 @@ function setupFormEvents() {
 
       showToast('価格を正常に登録しました！');
 
-      // Reset form
-      recordForm.reset();
-      formAssistState.manual.selectedCategoryId = '';
-      formAssistState.manual.amountAutoFilled = false;
-      formAssistState.manual.unitAutoFilled = false;
-      document.getElementById('confirmed_at').value = new Date().toISOString().split('T')[0];
-      syncUnitSelectToInput(document.getElementById('unit-select'), '');
-      syncStoreSelectToInput(document.getElementById('store_name-select'), '');
-      updateFormUnitPricePreview({
-        priceInputId: 'price',
-        amountInputId: 'amount',
-        unitInputId: 'unit',
-        previewId: 'manual-unit-price-preview'
-      });
-      if (taxToggle && taxCheckbox) {
-        taxCheckbox.checked = true;
-        taxToggle.classList.add('active');
-      }
-      if (saleToggle && saleCheckbox) {
-        saleCheckbox.checked = false;
-        saleToggle.classList.remove('active-sale');
-      }
+      // Reset form cleanly
+      resetManualRegisterForm();
       await refreshStandardNameOptions();
 
       // Switch to search tab to see updated comparison
@@ -1313,8 +1319,6 @@ function openEditModal(record) {
   const standardVal = (record.standard_name || '').trim() || record.product_name || '';
   document.getElementById('edit-standard_name').value = standardVal;
   renderCategoryFilterForForm('edit');
-  populateStandardNameSelectForForm('edit');
-  syncSelectToInput(document.getElementById('edit-standard_name-select'), standardVal);
   renderFormStandardChips('edit');
 
   document.getElementById('edit-store_name').value = record.store_name;

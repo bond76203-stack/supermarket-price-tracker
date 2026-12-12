@@ -261,6 +261,13 @@ export function initScanner(options = {}) {
       const row = chipBtn.closest('.scan-item-row');
       const value = chipBtn.dataset.value || '';
       applyStandardNameToRow(row, value, { markResolved: true });
+      return;
+    }
+
+    const toggleCandBtn = e.target.closest('.scan-toggle-candidates-btn');
+    if (toggleCandBtn) {
+      const row = toggleCandBtn.closest('.scan-item-row');
+      toggleCandidateArea(row);
     }
   });
 
@@ -268,12 +275,7 @@ export function initScanner(options = {}) {
     const row = e.target.closest('.scan-item-row');
     if (!row) return;
 
-    if (e.target.classList.contains('scan-item-standard-select')) {
-      const selectedVal = e.target.value;
-      if (selectedVal) {
-        applyStandardNameToRow(row, selectedVal, { markResolved: true });
-      }
-    } else if (e.target.classList.contains('scan-item-unit-select')) {
+    if (e.target.classList.contains('scan-item-unit-select')) {
       const unitInput = row.querySelector('.scan-item-unit');
       if (unitInput) {
         unitInput.value = e.target.value;
@@ -293,6 +295,7 @@ export function initScanner(options = {}) {
       const val = e.target.value.trim();
       setRowReviewState(row, !val);
       syncRowStandardControls(row, e.target.value);
+      applyProductMasterDefaultsToRow(row, e.target.value);
       if (!val) {
         ensureCandidateAreaVisible(row);
       }
@@ -437,17 +440,6 @@ function chipClass(id) {
   return id === 'scan-toggle-sale' ? 'active-sale' : 'active';
 }
 
-function buildSelectOptionsHtml(selectedValue = '') {
-  const selectedKey = normalizeStandardNameKey(selectedValue);
-  const optionsHtml = standardNameOptions.allNames
-    .map((name) => {
-      const isSelected = selectedKey && normalizeStandardNameKey(name) === selectedKey ? ' selected' : '';
-      return `<option value="${escapeAttr(name)}"${isSelected}>${escapeHtml(name)}</option>`;
-    })
-    .join('');
-  return `<option value="">候補から選択</option>${optionsHtml}`;
-}
-
 function getMatchedCommonUnit(unitValue) {
   const trimmed = String(unitValue ?? '').trim();
   if (!trimmed) return '';
@@ -556,10 +548,26 @@ function renderRowCandidates(row) {
 
 function ensureCandidateAreaVisible(row) {
   const area = row.querySelector('.scan-candidates-area');
+  const toggleBtn = row.querySelector('.scan-toggle-candidates-btn');
   if (!area) return;
   row.dataset.hasCandidates = 'true';
   area.style.display = 'flex';
+  if (toggleBtn) toggleBtn.textContent = '候補を隠す';
   renderRowCandidates(row);
+}
+
+function toggleCandidateArea(row) {
+  const area = row.querySelector('.scan-candidates-area');
+  const toggleBtn = row.querySelector('.scan-toggle-candidates-btn');
+  if (!area) return;
+  const isVisible = area.style.display !== 'none';
+  if (isVisible) {
+    row.dataset.hasCandidates = 'false';
+    area.style.display = 'none';
+    if (toggleBtn) toggleBtn.textContent = '候補から選ぶ';
+  } else {
+    ensureCandidateAreaVisible(row);
+  }
 }
 
 function setRowReviewState(row, needsReview) {
@@ -572,19 +580,7 @@ function setRowReviewState(row, needsReview) {
 }
 
 function syncRowStandardControls(row, value) {
-  const select = row.querySelector('.scan-item-standard-select');
   const normVal = normalizeStandardNameKey(value);
-  if (select) {
-    let matched = '';
-    for (const opt of select.options) {
-      if (opt.value && normalizeStandardNameKey(opt.value) === normVal) {
-        matched = opt.value;
-        break;
-      }
-    }
-    select.value = matched;
-  }
-
   row.querySelectorAll('.candidate-chip').forEach((chip) => {
     const isMatch = normVal && normalizeStandardNameKey(chip.dataset.value) === normVal;
     chip.classList.toggle('active', Boolean(isMatch));
@@ -683,15 +679,13 @@ function addItemRow(item) {
       <div class="unit-price-preview scan-unit-price-preview" style="display: none;"></div>
     </div>
     <div class="scan-item-standard-row">
-      <span class="scan-standard-label">基本品名</span>
-      <div class="scan-standard-controls">
-        <input type="text" class="form-input scan-item-standard" list="standard-name-options"
-          placeholder="例: 牛乳（空欄時は商品名を使用）" maxlength="100" autocomplete="off"
-          value="${escapeAttr(standardName)}" aria-label="基本品名" />
-        <select class="form-select scan-item-standard-select" aria-label="基本品名の候補から選択">
-          ${buildSelectOptionsHtml(standardName)}
-        </select>
+      <div class="scan-standard-header">
+        <span class="scan-standard-label">基本品名</span>
+        <button type="button" class="scan-toggle-candidates-btn">${showCandidates ? '候補を隠す' : '候補から選ぶ'}</button>
       </div>
+      <input type="text" class="form-input scan-item-standard" list="standard-name-options"
+        placeholder="例: 牛乳（空欄時は商品名を使用）" maxlength="100" autocomplete="off"
+        value="${escapeAttr(standardName)}" aria-label="基本品名" />
     </div>
     <div class="scan-candidates-area" style="display: ${showCandidates ? 'flex' : 'none'};">
       ${showCandidates ? buildCandidateChipsHtml(productName, standardName, aiCandidates) : ''}

@@ -257,6 +257,17 @@ export default function ReceiptFlyerScanner({
         const hasValue = Boolean(String(value || '').trim());
         next.needs_review = !hasValue;
         if (!hasValue) next.show_candidates = true;
+        const matchedProduct = findProductInMaster(value, activeMasterData.products);
+        if (matchedProduct && matchedProduct.amount !== null && matchedProduct.unit) {
+          if (!String(current.amount ?? '').trim() || current.amount_auto_filled) {
+            next.amount = String(matchedProduct.amount);
+            next.amount_auto_filled = true;
+          }
+          if (!String(current.unit ?? '').trim() || current.unit_auto_filled) {
+            next.unit = matchedProduct.unit;
+            next.unit_auto_filled = true;
+          }
+        }
       } else if (field === 'amount') {
         next.amount_auto_filled = false;
       } else if (field === 'unit') {
@@ -268,7 +279,21 @@ export default function ReceiptFlyerScanner({
     });
   };
 
-  // 候補チップまたはプルダウンから基本品名を選択（products マスタに amount/unit があれば空欄時補完）
+  // 候補チップ表示の切り替え
+  const handleToggleCandidates = (index) => {
+    if (!scanResult) return;
+    setScanResult((prev) => {
+      const newItems = [...prev.items];
+      const current = newItems[index];
+      newItems[index] = {
+        ...current,
+        show_candidates: !current.show_candidates
+      };
+      return { ...prev, items: newItems };
+    });
+  };
+
+  // 候補チップから基本品名を選択（products マスタに amount/unit があれば空欄時補完）
   const handleSelectStandardName = (index, value) => {
     if (!scanResult || !value) return;
     const matchedProduct = findProductInMaster(value, activeMasterData.products);
@@ -602,16 +627,13 @@ export default function ReceiptFlyerScanner({
                 6
               ).filter((name) => !aiKeySet.has(normalizeStandardNameKey(name)));
 
-              const matchedSelectValue =
-                standardNameOptions.allNames.find(
-                  (name) => currentStdKey && normalizeStandardNameKey(name) === currentStdKey
-                ) || '';
               const trimmedUnit = String(it.unit ?? '').trim();
               const matchedUnitSelectValue =
                 normalizeWeightUnit(trimmedUnit) ||
                 COMMON_UNITS.find((u) => u === trimmedUnit || u.toLowerCase() === trimmedUnit.toLowerCase()) ||
                 '';
               const per100g = calculatePricePer100g(it.price, it.amount, it.unit);
+              const showCandidatesArea = Boolean(it.show_candidates);
 
               return (
                 <div key={idx} className={`scan-item-row ${isNeedsReview ? 'needs-review' : ''}`}>
@@ -709,38 +731,30 @@ export default function ReceiptFlyerScanner({
                   </div>
 
                   <div className="scan-item-standard-row">
-                    <span className="scan-standard-label">基本品名</span>
-                    <div className="scan-standard-controls">
-                      <input
-                        type="text"
-                        className="form-input scan-item-standard"
-                        list="react-standard-name-options"
-                        placeholder="例: 牛乳（空欄時は商品名を使用）"
-                        maxLength={100}
-                        autoComplete="off"
-                        value={it.standard_name}
-                        onChange={(e) => handleItemChange(idx, 'standard_name', e.target.value)}
-                        aria-label="基本品名"
-                      />
-                      <select
-                        className="form-select scan-item-standard-select"
-                        aria-label="基本品名の候補から選択"
-                        value={matchedSelectValue}
-                        onChange={(e) => {
-                          if (e.target.value) handleSelectStandardName(idx, e.target.value);
-                        }}
+                    <div className="scan-standard-header">
+                      <span className="scan-standard-label">基本品名</span>
+                      <button
+                        type="button"
+                        className="scan-toggle-candidates-btn"
+                        onClick={() => handleToggleCandidates(idx)}
                       >
-                        <option value="">候補から選択</option>
-                        {standardNameOptions.allNames.map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                      </select>
+                        {showCandidatesArea ? '候補を隠す' : '候補から選ぶ'}
+                      </button>
                     </div>
+                    <input
+                      type="text"
+                      className="form-input scan-item-standard"
+                      list="react-standard-name-options"
+                      placeholder="例: 牛乳（空欄時は商品名を使用）"
+                      maxLength={100}
+                      autoComplete="off"
+                      value={it.standard_name}
+                      onChange={(e) => handleItemChange(idx, 'standard_name', e.target.value)}
+                      aria-label="基本品名"
+                    />
                   </div>
 
-                  {(isNeedsReview || it.show_candidates) && (
+                  {showCandidatesArea && (
                     <div className="scan-candidates-area" style={{ display: 'flex' }}>
                       {aiCandidates.length > 0 && (
                         <div className="candidate-chip-group">

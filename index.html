@@ -180,7 +180,7 @@
           新しい価格を登録
         </h2>
 
-        <form id="record-form">
+        <form id="record-form" autocomplete="off">
           <div class="form-group">
             <label class="form-label" for="product_name">商品名 <span class="required-mark">*</span></label>
             <input type="text" id="product_name" class="form-input" placeholder="例: 元気牛乳 1000ml, ほうれん草" maxlength="100" />
@@ -192,22 +192,18 @@
               基本品名 <span class="label-sub">（底値比較・集約用）</span>
             </label>
             <div id="manual-category-filter" class="category-filter-wrap" style="display: none;"></div>
-            <div class="standard-name-controls">
-              <input
-                type="text"
-                id="standard_name"
-                class="form-input"
-                list="standard-name-options"
-                placeholder="例: 牛乳, 卵（空欄時は商品名を補完）"
-                maxlength="100"
-                autocomplete="off"
-              />
-              <select id="standard_name-select" class="form-select standard-name-select" aria-label="基本品名の候補から選択">
-                <option value="">候補から選択</option>
-              </select>
-            </div>
+            <input
+              type="text"
+              id="standard_name"
+              class="form-input"
+              list="standard-name-options"
+              value=""
+              placeholder="例: 牛乳, 卵（空欄時は商品名を補完）"
+              maxlength="100"
+              autocomplete="off"
+            />
             <div id="manual-standard-chips" class="form-candidate-chips" style="display: none;"></div>
-            <div class="field-help-text">カテゴリ絞り込みや候補から選ぶか、新しい基本品名を直接入力できます</div>
+            <div class="field-help-text">入力サジェストや下の候補チップから選ぶか、新しい基本品名を直接入力できます</div>
             <div id="err-standard_name" class="error-text"></div>
           </div>
 
@@ -359,35 +355,37 @@
           <button type="submit" class="btn-primary" id="auth-submit-btn">ログインする</button>
         </form>
 
-        <hr style="border: none; border-top: 1px solid var(--bg-card-border); margin: 20px 0;" />
+        <!-- Developer-only Supabase Connection Config (hidden in production builds) -->
+        <div id="supabase-config-section" style="display: none;">
+          <hr style="border: none; border-top: 1px solid var(--bg-card-border); margin: 20px 0;" />
 
-        <!-- Supabase Connection Config Collapsible -->
-        <div>
-          <button id="toggle-supabase-config" class="btn-secondary" style="font-size: 0.8rem; display: flex; align-items: center; justify-content: center; gap: 6px;">
-            <i data-lucide="settings"></i> Supabase 接続情報の設定 (Vite .env / 設定)
-          </button>
-
-          <div id="supabase-config-body" style="display: none; margin-top: 14px; text-align: left;">
-            <p style="font-size: 0.775rem; color: var(--text-muted); margin-bottom: 10px;">
-              Viteの <code>.env</code> ファイルに <code>VITE_SUPABASE_URL</code> と <code>VITE_SUPABASE_ANON_KEY</code> を設定するか、下部フォームから個別に保存できます。
-            </p>
-            <div class="form-group">
-              <label class="form-label" for="cfg-url">Supabase URL</label>
-              <input type="url" id="cfg-url" class="form-input" placeholder="https://xxx.supabase.co" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="cfg-anon">Supabase Anon / Publishable Key</label>
-              <input type="text" id="cfg-anon" class="form-input" placeholder="eyJhbGciOi..." />
-            </div>
-            <div class="form-group">
-              <label style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; cursor: pointer;">
-                <input type="checkbox" id="cfg-demo-mode" />
-                デモモード（ローカルストレージで試用）
-              </label>
-            </div>
-            <button type="button" id="save-config-btn" class="btn-primary" style="font-size: 0.85rem; padding: 10px;">
-              接続設定を保存
+          <div>
+            <button id="toggle-supabase-config" class="btn-secondary" style="font-size: 0.8rem; display: flex; align-items: center; justify-content: center; gap: 6px;">
+              <i data-lucide="settings"></i> Supabase 接続情報の設定 (Vite .env / 設定)
             </button>
+
+            <div id="supabase-config-body" style="display: none; margin-top: 14px; text-align: left;">
+              <p style="font-size: 0.775rem; color: var(--text-muted); margin-bottom: 10px;">
+                Viteの <code>.env</code> ファイルに <code>VITE_SUPABASE_URL</code> と <code>VITE_SUPABASE_ANON_KEY</code> を設定するか、下部フォームから個別に保存できます。
+              </p>
+              <div class="form-group">
+                <label class="form-label" for="cfg-url">Supabase URL</label>
+                <input type="url" id="cfg-url" class="form-input" placeholder="https://xxx.supabase.co" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="cfg-anon">Supabase Anon / Publishable Key</label>
+                <input type="text" id="cfg-anon" class="form-input" placeholder="eyJhbGciOi..." />
+              </div>
+              <div class="form-group">
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; cursor: pointer;">
+                  <input type="checkbox" id="cfg-demo-mode" />
+                  デモモード（ローカルストレージで試用）
+                </label>
+              </div>
+              <button type="button" id="save-config-btn" class="btn-primary" style="font-size: 0.85rem; padding: 10px;">
+                接続設定を保存
+              </button>
+            </div>
           </div>
         </div>
 
@@ -417,22 +415,17 @@
               基本品名 <span class="label-sub">（底値比較・集約用）</span>
             </label>
             <div id="edit-category-filter" class="category-filter-wrap" style="display: none;"></div>
-            <div class="standard-name-controls">
-              <input
-                type="text"
-                id="edit-standard_name"
-                class="form-input"
-                list="standard-name-options"
-                placeholder="例: 牛乳, 卵（空欄時は商品名を補完）"
-                maxlength="100"
-                autocomplete="off"
-              />
-              <select id="edit-standard_name-select" class="form-select standard-name-select" aria-label="基本品名の候補から選択">
-                <option value="">候補から選択</option>
-              </select>
-            </div>
+            <input
+              type="text"
+              id="edit-standard_name"
+              class="form-input"
+              list="standard-name-options"
+              placeholder="例: 牛乳, 卵（空欄時は商品名を補完）"
+              maxlength="100"
+              autocomplete="off"
+            />
             <div id="edit-standard-chips" class="form-candidate-chips" style="display: none;"></div>
-            <div class="field-help-text">カテゴリ絞り込みや候補から選ぶか、新しい基本品名を直接入力できます</div>
+            <div class="field-help-text">入力サジェストや下の候補チップから選ぶか、新しい基本品名を直接入力できます</div>
             <div id="edit-err-standard_name" class="error-text"></div>
           </div>
 

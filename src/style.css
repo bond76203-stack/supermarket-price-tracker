@@ -162,13 +162,14 @@ body {
   width: 100%;
   min-width: 0;
   margin: 0 auto;
-  padding: 16px 14px calc(116px + env(safe-area-inset-bottom, 0px));
+  padding: 16px 14px calc(140px + env(safe-area-inset-bottom, 0px));
   flex: 1;
 }
 
 /* View Sections */
 .view-section {
   display: none;
+  padding-bottom: 32px;
   animation: fadeIn 0.25s ease-out forwards;
 }
 
@@ -503,6 +504,8 @@ body {
 /* Forms */
 .form-group {
   margin-bottom: 16px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .form-label {
@@ -520,15 +523,35 @@ body {
 
 .form-input,
 .form-textarea {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 12px 14px;
   background: var(--bg-input);
   border: 1px solid var(--bg-card-border);
   border-radius: var(--radius-sm);
   color: var(--text-main);
+  font-family: inherit;
   font-size: 0.95rem;
   outline: none;
   transition: border-color 0.2s ease;
+}
+
+input[type="date"],
+input[type="date"].form-input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 46px;
+  line-height: 1.4;
+  color-scheme: dark;
+  text-align: left;
 }
 
 .form-textarea {
@@ -702,7 +725,7 @@ body {
   max-height: calc(100dvh - 36px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 20px 18px calc(28px + env(safe-area-inset-bottom, 0px));
+  padding: 20px 18px calc(40px + env(safe-area-inset-bottom, 0px));
   box-shadow: var(--shadow-lg);
   position: relative;
 }
@@ -843,6 +866,7 @@ body {
 @keyframes scan-spin { to { transform: rotate(360deg); } }
 .scan-result {
   margin-top: 18px;
+  padding-bottom: 16px;
   animation: scan-fade 0.3s ease;
   scroll-margin-top: calc(var(--header-height) + var(--nav-height) + 16px);
 }
@@ -952,15 +976,43 @@ body {
   min-width: 0;
 }
 .form-select {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 10px 10px;
   background: var(--bg-input);
   border: 1px solid var(--bg-card-border);
   border-radius: var(--radius-sm);
   color: var(--text-main);
+  font-family: inherit;
   font-size: 0.85rem;
   outline: none;
   cursor: pointer;
   transition: border-color 0.2s ease;
+}
+
+.scan-standard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scan-toggle-candidates-btn {
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.scan-toggle-candidates-btn:hover {
+  background: rgba(16, 185, 129, 0.2);
 }
 .form-select:focus {
   border-color: var(--primary);
