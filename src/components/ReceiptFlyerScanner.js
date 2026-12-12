@@ -2,4 +2,8 @@
  * Vanilla JS version of ReceiptFlyerScanner
  * mounts or initializes scanner UI in the main layout
  */
-export { initScanner, initScanner as initReceiptFlyerScanner } from '../scanner.js';
+export {
+  initScanner,
+  initScanner as initReceiptFlyerScanner,
+  setScannerStandardNameOptions
+} from '../scanner.js';

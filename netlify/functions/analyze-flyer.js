@@ -51,8 +51,29 @@ export const handler = async (event) => {
 
     const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '');
 
-    const promptText = `画像から店名と商品名・価格(円・半角整数)を抽出してください。1回の解析で抽出する商品は最大20件までとし、簡潔なJSONのみを高速に出力してください。説明不要:
-{"store_name":"店名","items":[{"item_name":"商品名","price":198}]}`;
+    const representativeNames = [
+      '卵', '牛乳', '島豆腐', '食パン', '天然水', 'お茶', 'コーラ',
+      '洗濯洗剤', '食器洗剤詰替用', 'パックごはん', 'カップ麺', 'ポテトチップス',
+      '歯磨き粉', 'ティッシュ', 'バタークッキー', '沖縄黒糖', 'トイレットペーパー',
+      'ハンドソープ', 'とろけるチーズ', '冷凍チャーハン', 'じゅーしー', '沖縄そば', 'ポークたまご'
+    ].join('、');
+
+    const promptText = `画像（チラシまたはレシート）から店名・書類種別・購入日・商品情報を抽出し、JSONのみを高速に出力してください。説明不要。1回の解析で抽出する商品は最大20件まで。
+
+各商品オブジェクトの項目:
+- product_name: 画像に記載された具体的な商品名（例: "元気牛乳 1000ml"）
+- standard_name: 表記ゆれを統一し、メーカー・ブランド・容量を除いた一般的な基本品名（例: "牛乳"）
+- needs_review: 基本品名の分類に迷う場合（略称で判別しづらい、複数の分類が考えられる等）は true、自信がある場合は false
+- standard_name_candidates: 判断に迷う場合の基本品名候補の配列（最大3件。迷わない場合は空配列 []）
+- price: 価格（円・半角整数）
+
+基本品名(standard_name)の統一ルール:
+1. ひらがな・カタカナ・漢字・全角/半角のゆれを揃える（例: 「ぎゅうにゅう」「ミルク」→「牛乳」、「たまご」「玉子」→「卵」）。
+2. メーカー・ブランド名や容量を除いた一般的な基本品名にまとめる（例: 「元気牛乳」「おいしい牛乳」→「牛乳」）。
+3. 次の代表品名に該当する場合は優先してその表記に揃える: ${representativeNames}
+
+出力JSON形式:
+{"store_name":"店名","document_type":"receiptまたはflyer","purchase_date":"YYYY-MM-DDまたは空文字","items":[{"product_name":"元気牛乳 1000ml","standard_name":"牛乳","needs_review":false,"standard_name_candidates":[],"price":198}]}`;
 
     const requestBody = {
       contents: [
@@ -74,7 +95,7 @@ export const handler = async (event) => {
         },
         responseMimeType: 'application/json',
         temperature: 0,
-        maxOutputTokens: 2048
+        maxOutputTokens: 4096
       }
     };
 
@@ -151,6 +172,38 @@ export const handler = async (event) => {
     }
 
     const parsedResult = JSON.parse(candidate);
+    const normalizedItems = Array.isArray(parsedResult.items)
+      ? parsedResult.items.slice(0, 20).map((item) => {
+          const productName = String(item?.product_name ?? item?.item_name ?? '').trim();
+          const standardName = String(item?.standard_name ?? '').trim();
+          const rawCandidates = Array.isArray(item?.standard_name_candidates)
+            ? item.standard_name_candidates
+            : [];
+          const candidates = rawCandidates
+            .map((c) => String(c ?? '').trim())
+            .filter(Boolean)
+            .slice(0, 3);
+          const needsReview = Boolean(item?.needs_review) || !standardName;
+
+          return {
+            product_name: productName,
+            standard_name: standardName,
+            needs_review: needsReview,
+            standard_name_candidates: needsReview ? candidates : [],
+            price: item?.price ?? ''
+          };
+        })
+      : [];
+
+    const responsePayload = {
+      store_name: String(parsedResult.store_name ?? '').trim(),
+      document_type:
+        parsedResult.document_type === 'receipt' || parsedResult.document_type === 'flyer'
+          ? parsedResult.document_type
+          : 'flyer',
+      purchase_date: String(parsedResult.purchase_date ?? '').trim(),
+      items: normalizedItems
+    };
 
     return {
       statusCode: 200,
@@ -158,7 +211,7 @@ export const handler = async (event) => {
         'Content-Type': 'application/json',
         'Access-Control-Allow-Origin': '*'
       },
-      body: JSON.stringify(parsedResult)
+      body: JSON.stringify(responsePayload)
     };
   } catch (err) {
     if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {

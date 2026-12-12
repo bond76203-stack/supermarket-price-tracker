@@ -3,12 +3,116 @@ import { getCurrentUser } from './auth.js';
 
 const LOCAL_STORAGE_RECORDS_KEY = 'supermarket_app_mock_records';
 
+export const REPRESENTATIVE_STANDARD_NAMES = [
+  '卵',
+  '牛乳',
+  '島豆腐',
+  '食パン',
+  '天然水',
+  'お茶',
+  'コーラ',
+  '洗濯洗剤',
+  '食器洗剤詰替用',
+  'パックごはん',
+  'カップ麺',
+  'ポテトチップス',
+  '歯磨き粉',
+  'ティッシュ',
+  'バタークッキー',
+  '沖縄黒糖',
+  'トイレットペーパー',
+  'ハンドソープ',
+  'とろけるチーズ',
+  '冷凍チャーハン',
+  'じゅーしー',
+  '沖縄そば',
+  'ポークたまご'
+];
+
+/**
+ * Normalize standard_name for grouping, deduplication, and comparison
+ * (trims whitespace, converts full-width/half-width via NFKC, collapses spaces, lowercases)
+ */
+export function normalizeStandardNameKey(value) {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Deduplicate standard names while preserving original display order
+ */
+export function dedupeStandardNames(names = []) {
+  const seen = new Set();
+  const result = [];
+  for (const raw of names) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) continue;
+    const key = normalizeStandardNameKey(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+/**
+ * Suggest relevant master standard names for a given product_name / standard_name
+ */
+export function suggestMasterCandidates(productName = '', standardName = '', masterNames = [], limit = 6) {
+  const uniqueMaster = dedupeStandardNames(masterNames);
+  const normProd = normalizeStandardNameKey(productName);
+  const normStd = normalizeStandardNameKey(standardName);
+
+  if (!normProd && !normStd) {
+    return uniqueMaster.slice(0, limit);
+  }
+
+  const getBigrams = (str) => {
+    const clean = str.replace(/\s+/g, '');
+    const set = new Set();
+    for (let i = 0; i < clean.length - 1; i++) {
+      set.add(clean.slice(i, i + 2));
+    }
+    return set;
+  };
+
+  const queryBigrams = getBigrams(normProd + normStd);
+
+  const scored = uniqueMaster.map((name, idx) => {
+    const normCand = normalizeStandardNameKey(name);
+    let score = 0;
+    if (normStd && normCand === normStd) score += 100;
+    if (normProd && normProd.includes(normCand)) score += 80;
+    if (normStd && normStd.includes(normCand)) score += 70;
+    if (normStd && normStd.length >= 1 && normCand.includes(normStd)) score += 50;
+    if (normProd && normProd.length >= 2 && normCand.includes(normProd)) score += 45;
+
+    if (queryBigrams.size > 0) {
+      const candBigrams = getBigrams(normCand);
+      let overlap = 0;
+      candBigrams.forEach((bg) => {
+        if (queryBigrams.has(bg)) overlap += 1;
+      });
+      score += overlap * 15;
+    }
+
+    return { name, score, idx };
+  });
+
+  scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  return scored.slice(0, limit).map((item) => item.name);
+}
+
 // Initial sample data for Demo mode
 const INITIAL_DEMO_RECORDS = [
   {
     id: 'demo-rec-1',
     user_id: 'demo-user-12345',
-    product_name: '牛乳 1L',
+    product_name: '元気牛乳 1000ml',
+    standard_name: '牛乳',
     store_name: 'スーパー イオン',
     price: 198,
     is_tax_included: false,
@@ -20,7 +124,8 @@ const INITIAL_DEMO_RECORDS = [
   {
     id: 'demo-rec-2',
     user_id: 'demo-user-12345',
-    product_name: '牛乳 1L',
+    product_name: 'おいしい牛乳 1L',
+    standard_name: '牛乳',
     store_name: 'ライフ 〇〇店',
     price: 218,
     is_tax_included: true,
@@ -33,6 +138,7 @@ const INITIAL_DEMO_RECORDS = [
     id: 'demo-rec-3',
     user_id: 'demo-user-12345',
     product_name: '食パン 6枚切',
+    standard_name: '食パン',
     store_name: '業務スーパー',
     price: 118,
     is_tax_included: false,
@@ -45,6 +151,7 @@ const INITIAL_DEMO_RECORDS = [
     id: 'demo-rec-4',
     user_id: 'demo-user-12345',
     product_name: 'たまご 10個入',
+    standard_name: '卵',
     store_name: 'スーパー イオン',
     price: 238,
     is_tax_included: true,
@@ -58,7 +165,7 @@ const INITIAL_DEMO_RECORDS = [
 /**
  * Validate input fields according to requirements
  */
-export function validateRecordInput({ product_name, store_name, price, memo, confirmed_at }) {
+export function validateRecordInput({ product_name, standard_name, store_name, price, memo, confirmed_at }) {
   const errors = {};
 
   // product_name (text, 1〜100文字)
@@ -67,6 +174,12 @@ export function validateRecordInput({ product_name, store_name, price, memo, con
     errors.product_name = '商品名を入力してください';
   } else if (trimmedProduct.length > 100) {
     errors.product_name = '商品名は100文字以内で入力してください';
+  }
+
+  // standard_name (text, 任意・最大100文字。空欄時は product_name を補完)
+  const trimmedStandard = (standard_name || '').trim();
+  if (trimmedStandard.length > 100) {
+    errors.standard_name = '基本品名は100文字以内で入力してください';
   }
 
   // store_name (text, 1〜100文字)
@@ -132,7 +245,71 @@ function saveLocalMockRecords(records) {
 }
 
 /**
- * Fetch all price records (optionally filtered by search term)
+ * Fetch standard name candidates from Supabase `products` table and `price_records.standard_name`
+ */
+export async function fetchStandardNameOptions() {
+  const { isDemo } = getSupabaseCredentials();
+  const client = getSupabaseClient();
+
+  if (isDemo || !client) {
+    const records = getLocalMockRecords();
+    const masterNames = dedupeStandardNames(REPRESENTATIVE_STANDARD_NAMES);
+    const recordNames = dedupeStandardNames(
+      records.map((r) => r.standard_name).filter(Boolean)
+    );
+    return {
+      masterNames,
+      recordNames,
+      allNames: dedupeStandardNames([...masterNames, ...recordNames]),
+      error: null
+    };
+  }
+
+  let masterNames = [];
+  let recordNames = [];
+  let lastError = null;
+
+  try {
+    const [productsRes, recordsRes] = await Promise.all([
+      client.from('products').select('name').order('name', { ascending: true }),
+      client
+        .from('price_records')
+        .select('standard_name')
+        .not('standard_name', 'is', null)
+    ]);
+
+    if (productsRes.error) {
+      console.warn('Error fetching products master:', productsRes.error);
+      lastError = productsRes.error.message || String(productsRes.error);
+    } else if (Array.isArray(productsRes.data)) {
+      masterNames = dedupeStandardNames(productsRes.data.map((row) => row.name));
+    }
+
+    if (recordsRes.error) {
+      console.warn('Error fetching standard_name list from price_records:', recordsRes.error);
+      if (!lastError) lastError = recordsRes.error.message || String(recordsRes.error);
+    } else if (Array.isArray(recordsRes.data)) {
+      recordNames = dedupeStandardNames(recordsRes.data.map((row) => row.standard_name));
+    }
+  } catch (err) {
+    console.error('Error fetching standard name options:', err);
+    lastError = err.message;
+  }
+
+  if (masterNames.length === 0) {
+    masterNames = dedupeStandardNames(REPRESENTATIVE_STANDARD_NAMES);
+  }
+
+  return {
+    masterNames,
+    recordNames,
+    allNames: dedupeStandardNames([...masterNames, ...recordNames]),
+    error: lastError
+  };
+}
+
+/**
+ * Fetch all price records (optionally filtered by search term on both product_name and standard_name)
  */
 export async function fetchPriceRecords(searchQuery = '') {
   const { isDemo } = getSupabaseCredentials();
@@ -141,8 +318,12 @@ export async function fetchPriceRecords(searchQuery = '') {
   if (isDemo || !client) {
     let records = getLocalMockRecords();
     if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      records = records.filter(r => r.product_name.toLowerCase().includes(q));
+      const q = normalizeStandardNameKey(searchQuery);
+      records = records.filter((r) => {
+        const pName = normalizeStandardNameKey(r.product_name);
+        const sName = normalizeStandardNameKey(r.standard_name);
+        return pName.includes(q) || sName.includes(q);
+      });
     }
     // Sort by confirmed_at desc, then created_at desc
     records.sort((a, b) => new Date(b.confirmed_at || b.created_at) - new Date(a.confirmed_at || a.created_at));
@@ -152,12 +333,22 @@ export async function fetchPriceRecords(searchQuery = '') {
   try {
     let query = client.from('price_records').select('*').order('confirmed_at', { ascending: false });
 
-    if (searchQuery.trim()) {
-      query = query.ilike('product_name', `%${searchQuery.trim()}%`);
+    const trimmed = searchQuery.trim();
+    if (trimmed) {
+      const terms = [...new Set([trimmed, trimmed.normalize('NFKC')])]
+        .map((t) => t.replace(/[(),]/g, ' ').trim())
+        .filter(Boolean);
+      if (terms.length > 0) {
+        const conditions = terms.flatMap((term) => [
+          `product_name.ilike.%${term}%`,
+          `standard_name.ilike.%${term}%`
+        ]);
+        query = query.or(conditions.join(','));
+      }
     }
 
     const { data, error } = await query;
-    return { data: data || [], error };
+    return { data: data || [], error: error ? (error.message || String(error)) : null };
   } catch (err) {
     console.error('Error fetching price records:', err);
     return { data: [], error: err.message };
@@ -187,7 +378,7 @@ export async function fetchMyRecords() {
       .eq('user_id', user.id)
       .order('created_at', { ascending: false });
 
-    return { data: data || [], error };
+    return { data: data || [], error: error ? (error.message || String(error)) : null };
   } catch (err) {
     console.error('Error fetching my records:', err);
     return { data: [], error: err.message };
@@ -209,9 +400,13 @@ export async function createPriceRecord(recordData) {
   const { isDemo } = getSupabaseCredentials();
   const client = getSupabaseClient();
 
+  const productName = recordData.product_name.trim();
+  const standardName = (recordData.standard_name || '').trim() || productName;
+
   const payload = {
     user_id: user.id,
-    product_name: recordData.product_name.trim(),
+    product_name: productName,
+    standard_name: standardName,
     store_name: recordData.store_name.trim(),
     price: parseInt(recordData.price, 10),
     is_tax_included: Boolean(recordData.is_tax_included),
@@ -239,7 +434,7 @@ export async function createPriceRecord(recordData) {
       .select()
       .single();
 
-    return { data, error };
+    return { data, error: error ? (error.message || String(error)) : null };
   } catch (err) {
     return { data: null, error: err.message };
   }
@@ -262,9 +457,12 @@ export async function createPriceRecordsBulk(recordList) {
     const withDate = { ...rec, confirmed_at: rec.confirmed_at || today };
     const validation = validateRecordInput(withDate);
     if (!validation.isValid) invalidRows.push({ index: idx, errors: validation.errors });
+    const productName = (withDate.product_name || '').trim();
+    const standardName = (withDate.standard_name || '').trim() || productName;
     return {
       user_id: user.id,
-      product_name: (withDate.product_name || '').trim(),
+      product_name: productName,
+      standard_name: standardName,
       store_name: (withDate.store_name || '').trim(),
       price: parseInt(withDate.price, 10),
       is_tax_included: Boolean(withDate.is_tax_included),
@@ -296,7 +494,7 @@ export async function createPriceRecordsBulk(recordList) {
 
   try {
     const { data, error } = await client.from('price_records').insert(payloads).select();
-    return { data, error: error ? error.message : null };
+    return { data, error: error ? (error.message || String(error)) : null };
   } catch (err) {
     return { data: null, error: err.message };
   }
@@ -317,8 +515,12 @@ export async function updatePriceRecord(id, recordData) {
   const { isDemo } = getSupabaseCredentials();
   const client = getSupabaseClient();
 
+  const productName = recordData.product_name.trim();
+  const standardName = (recordData.standard_name || '').trim() || productName;
+
   const payload = {
-    product_name: recordData.product_name.trim(),
+    product_name: productName,
+    standard_name: standardName,
     store_name: recordData.store_name.trim(),
     price: parseInt(recordData.price, 10),
     is_tax_included: Boolean(recordData.is_tax_included),
@@ -347,7 +549,7 @@ export async function updatePriceRecord(id, recordData) {
       .select()
       .single();
 
-    return { data, error };
+    return { data, error: error ? (error.message || String(error)) : null };
   } catch (err) {
     return { data: null, error: err.message };
   }
@@ -377,7 +579,7 @@ export async function deletePriceRecord(id) {
       .eq('id', id)
       .eq('user_id', user.id);
 
-    return { error };
+    return { error: error ? (error.message || String(error)) : null };
   } catch (err) {
     return { error: err.message };
   }

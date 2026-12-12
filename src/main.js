@@ -4,15 +4,23 @@ import { initAuth, signIn, signUp, signOut, getCurrentUser, onAuthStateChanged }
 import {
   fetchPriceRecords,
   fetchMyRecords,
+  fetchStandardNameOptions,
   createPriceRecord,
   updatePriceRecord,
   deletePriceRecord,
   getTaxIncludedPrice,
-  validateRecordInput
+  normalizeStandardNameKey,
+  suggestMasterCandidates,
+  REPRESENTATIVE_STANDARD_NAMES
 } from './records.js';
-import { initScanner } from './components/ReceiptFlyerScanner.js';
+import { initScanner, setScannerStandardNameOptions } from './components/ReceiptFlyerScanner.js';
 
 let isSignUpMode = false;
+let standardNameOptions = {
+  masterNames: [...REPRESENTATIVE_STANDARD_NAMES],
+  recordNames: [],
+  allNames: [...REPRESENTATIVE_STANDARD_NAMES]
+};
 
 document.addEventListener('DOMContentLoaded', async () => {
   // 1. Initialize Lucide Icons
@@ -36,8 +44,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (demoBadge) demoBadge.style.display = isDemo ? 'inline-block' : 'none';
 
   // 4. Listen to Auth State
-  onAuthStateChanged(user => {
+  onAuthStateChanged(async (user) => {
     updateAuthUI(user);
+    await refreshStandardNameOptions();
     // Reload views upon auth state change
     loadSearchResults();
     loadMyPostsView();
@@ -60,10 +69,154 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderIcons,
     requireLogin: openAuthModal,
     onRegistered: async () => {
+      await refreshStandardNameOptions();
       await Promise.all([loadSearchResults(), loadMyPostsView()]);
     }
   });
 });
+
+/**
+ * Fetch and sync standard_name master + existing options into datalists, selects, and scanner
+ */
+async function refreshStandardNameOptions() {
+  const options = await fetchStandardNameOptions();
+  standardNameOptions = {
+    masterNames: options.masterNames?.length ? options.masterNames : [...REPRESENTATIVE_STANDARD_NAMES],
+    recordNames: options.recordNames || [],
+    allNames: options.allNames?.length ? options.allNames : [...REPRESENTATIVE_STANDARD_NAMES]
+  };
+  setScannerStandardNameOptions(standardNameOptions);
+  populateStandardNameUI();
+}
+
+function populateStandardNameUI() {
+  // 1. Shared <datalist>
+  const datalist = document.getElementById('standard-name-options');
+  if (datalist) {
+    datalist.innerHTML = standardNameOptions.allNames
+      .map((name) => `<option value="${escapeHtml(name)}"></option>`)
+      .join('');
+  }
+
+  // 2. Select dropdowns (manual register & edit modal)
+  [
+    { selectId: 'standard_name-select', inputId: 'standard_name' },
+    { selectId: 'edit-standard_name-select', inputId: 'edit-standard_name' }
+  ].forEach(({ selectId, inputId }) => {
+    const select = document.getElementById(selectId);
+    const input = document.getElementById(inputId);
+    if (!select) return;
+    const currentKey = normalizeStandardNameKey(input?.value || '');
+    const optionsHtml = standardNameOptions.allNames
+      .map((name) => {
+        const selected = currentKey && normalizeStandardNameKey(name) === currentKey ? ' selected' : '';
+        return `<option value="${escapeHtml(name)}"${selected}>${escapeHtml(name)}</option>`;
+      })
+      .join('');
+    select.innerHTML = `<option value="">候補から選択</option>${optionsHtml}`;
+  });
+
+  // 3. Refresh quick suggestion chips for manual form & edit modal
+  renderFormStandardChips({
+    productInputId: 'product_name',
+    standardInputId: 'standard_name',
+    chipsId: 'manual-standard-chips'
+  });
+  renderFormStandardChips({
+    productInputId: 'edit-product_name',
+    standardInputId: 'edit-standard_name',
+    chipsId: 'edit-standard-chips'
+  });
+}
+
+function syncSelectToInput(selectEl, value) {
+  if (!selectEl) return;
+  const key = normalizeStandardNameKey(value);
+  let matched = '';
+  for (const opt of selectEl.options) {
+    if (opt.value && normalizeStandardNameKey(opt.value) === key) {
+      matched = opt.value;
+      break;
+    }
+  }
+  selectEl.value = matched;
+}
+
+function renderFormStandardChips({ productInputId, standardInputId, chipsId }) {
+  const chipsContainer = document.getElementById(chipsId);
+  const productInput = document.getElementById(productInputId);
+  const standardInput = document.getElementById(standardInputId);
+  if (!chipsContainer || !standardInput) return;
+
+  const productVal = (productInput?.value || '').trim();
+  const standardVal = (standardInput.value || '').trim();
+  const suggestions = suggestMasterCandidates(
+    productVal,
+    standardVal,
+    standardNameOptions.masterNames,
+    6
+  );
+
+  if (suggestions.length === 0) {
+    chipsContainer.style.display = 'none';
+    chipsContainer.innerHTML = '';
+    return;
+  }
+
+  const currentKey = normalizeStandardNameKey(standardVal);
+  const buttonsHtml = suggestions
+    .map((cand) => {
+      const isActive = currentKey && normalizeStandardNameKey(cand) === currentKey;
+      return `<button type="button" class="candidate-chip master-candidate ${isActive ? 'active' : ''}" data-value="${escapeHtml(cand)}">${escapeHtml(cand)}</button>`;
+    })
+    .join('');
+
+  chipsContainer.innerHTML = `
+    <span class="candidate-group-label">よく使う候補:</span>
+    <div class="candidate-chips-list">${buttonsHtml}</div>
+  `;
+  chipsContainer.style.display = 'flex';
+}
+
+function bindStandardNameHelper({ productInputId, standardInputId, selectId, chipsId }) {
+  const productInput = document.getElementById(productInputId);
+  const standardInput = document.getElementById(standardInputId);
+  const selectEl = document.getElementById(selectId);
+  const chipsEl = document.getElementById(chipsId);
+
+  if (selectEl && standardInput) {
+    selectEl.addEventListener('change', () => {
+      if (selectEl.value) {
+        standardInput.value = selectEl.value;
+        renderFormStandardChips({ productInputId, standardInputId, chipsId });
+      }
+    });
+  }
+
+  if (standardInput) {
+    standardInput.addEventListener('input', () => {
+      syncSelectToInput(selectEl, standardInput.value);
+      renderFormStandardChips({ productInputId, standardInputId, chipsId });
+    });
+  }
+
+  if (productInput) {
+    productInput.addEventListener('input', () => {
+      renderFormStandardChips({ productInputId, standardInputId, chipsId });
+    });
+  }
+
+  if (chipsEl && standardInput) {
+    chipsEl.addEventListener('click', (e) => {
+      const chip = e.target.closest('.candidate-chip');
+      if (!chip) return;
+      const val = chip.dataset.value || '';
+      standardInput.value = val;
+      syncSelectToInput(selectEl, val);
+      renderFormStandardChips({ productInputId, standardInputId, chipsId });
+    });
+  }
+}
 
 function renderIcons() {
   createIcons({ icons });
@@ -143,6 +296,7 @@ function setupTabNavigation() {
       });
 
       if (targetId === 'view-search') loadSearchResults();
+      if (targetId === 'view-register') refreshStandardNameOptions();
       if (targetId === 'view-myposts') loadMyPostsView();
     });
   });
@@ -194,21 +348,45 @@ async function loadSearchResults() {
     return;
   }
 
-  // Group records by product_name
-  const grouped = {};
-  records.forEach(rec => {
-    const key = rec.product_name.trim();
-    if (!grouped[key]) grouped[key] = [];
-    grouped[key].push(rec);
+  // Group records by normalized standard_name (trim & full-width/half-width normalized)
+  const masterDisplayMap = new Map();
+  standardNameOptions.masterNames.forEach((name) => {
+    const key = normalizeStandardNameKey(name);
+    if (key && !masterDisplayMap.has(key)) {
+      masterDisplayMap.set(key, name);
+    }
+  });
+
+  const grouped = new Map();
+  records.forEach((rec) => {
+    const rawStandard = (rec.standard_name || '').trim();
+    const rawProduct = (rec.product_name || '').trim();
+    const effectiveStandard = rawStandard || rawProduct || '未分類';
+    const groupKey = normalizeStandardNameKey(effectiveStandard);
+
+    if (!grouped.has(groupKey)) {
+      grouped.set(groupKey, {
+        displayName: masterDisplayMap.get(groupKey) || effectiveStandard,
+        hasExplicitStandard: Boolean(rawStandard),
+        records: []
+      });
+    } else {
+      const group = grouped.get(groupKey);
+      if (!masterDisplayMap.has(groupKey) && !group.hasExplicitStandard && rawStandard) {
+        group.displayName = rawStandard;
+        group.hasExplicitStandard = true;
+      }
+    }
+    grouped.get(groupKey).records.push(rec);
   });
 
   let html = '';
-  Object.keys(grouped).forEach(productName => {
-    const itemRecords = grouped[productName];
+  grouped.forEach((group) => {
+    const itemRecords = group.records;
 
-    // Find lowest price calculated by tax-included price
+    // Find lowest price calculated by tax-included price within the same standard_name group
     let lowestTaxIncPrice = Infinity;
-    itemRecords.forEach(r => {
+    itemRecords.forEach((r) => {
       const taxInc = getTaxIncludedPrice(r);
       if (taxInc < lowestTaxIncPrice) lowestTaxIncPrice = taxInc;
     });
@@ -218,7 +396,7 @@ async function loadSearchResults() {
         <div class="group-title-bar">
           <div class="group-title">
             <i data-lucide="package" style="color: var(--primary);"></i>
-            <span>${escapeHtml(productName)}</span>
+            <span>${escapeHtml(group.displayName)}</span>
           </div>
           <span class="lowest-price-badge-header">
             <i data-lucide="crown" style="width: 14px; height: 14px;"></i> 底値: ¥${lowestTaxIncPrice.toLocaleString()} (税込)
@@ -227,9 +405,9 @@ async function loadSearchResults() {
         <div class="records-list">
     `;
 
-    itemRecords.forEach(rec => {
+    itemRecords.forEach((rec) => {
       const taxIncPrice = getTaxIncludedPrice(rec);
-      const isLowest = (taxIncPrice === lowestTaxIncPrice);
+      const isLowest = taxIncPrice === lowestTaxIncPrice;
 
       html += `
         <div class="price-card ${isLowest ? 'is-lowest' : ''}">
@@ -237,6 +415,10 @@ async function loadSearchResults() {
             <div class="store-name-row">
               <span>${escapeHtml(rec.store_name)}</span>
               ${rec.is_sale ? '<span class="sale-tag">特売</span>' : ''}
+            </div>
+            <div class="record-product-name">
+              <i data-lucide="tag" style="width: 12px; height: 12px; flex-shrink: 0;"></i>
+              <span>${escapeHtml(rec.product_name)}</span>
             </div>
             <div class="record-meta">
               <span><i data-lucide="calendar" style="width: 12px; height: 12px; vertical-align: middle;"></i> ${rec.confirmed_at || '未設定'}</span>
@@ -321,8 +503,9 @@ async function loadMyPostsView() {
       <div class="card" style="margin-bottom: 12px; padding: 14px;">
         <div style="display: flex; justify-content: space-between; align-items: flex-start;">
           <div>
-            <div style="font-weight: 700; font-size: 1rem; color: var(--text-main); margin-bottom: 2px;">
-              ${escapeHtml(rec.product_name)}
+            <div style="font-weight: 700; font-size: 1rem; color: var(--text-main); margin-bottom: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+              <span>${escapeHtml(rec.product_name)}</span>
+              <span class="standard-name-pill">${escapeHtml((rec.standard_name || '').trim() || rec.product_name)}</span>
             </div>
             <div style="font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
               <span>${escapeHtml(rec.store_name)}</span>
@@ -388,6 +571,13 @@ async function loadMyPostsView() {
 function setupFormEvents() {
   const recordForm = document.getElementById('record-form');
 
+  bindStandardNameHelper({
+    productInputId: 'product_name',
+    standardInputId: 'standard_name',
+    selectId: 'standard_name-select',
+    chipsId: 'manual-standard-chips'
+  });
+
   // Toggle Chip behaviors
   const taxToggle = document.getElementById('toggle-tax');
   const taxCheckbox = document.getElementById('is_tax_included');
@@ -413,10 +603,13 @@ function setupFormEvents() {
       e.preventDefault();
 
       // Clear previous error messages
-      clearFormErrors(['product_name', 'store_name', 'price', 'confirmed_at', 'memo']);
+      clearFormErrors(['product_name', 'standard_name', 'store_name', 'price', 'confirmed_at', 'memo']);
 
+      const productName = document.getElementById('product_name').value;
+      const standardNameInput = document.getElementById('standard_name').value;
       const formData = {
-        product_name: document.getElementById('product_name').value,
+        product_name: productName,
+        standard_name: standardNameInput.trim() || productName.trim(),
         store_name: document.getElementById('store_name').value,
         price: document.getElementById('price').value,
         is_tax_included: document.getElementById('is_tax_included').checked,
@@ -449,6 +642,7 @@ function setupFormEvents() {
         saleCheckbox.checked = false;
         saleToggle.classList.remove('active-sale');
       }
+      await refreshStandardNameOptions();
 
       // Switch to search tab to see updated comparison
       document.querySelector('[data-target="view-search"]')?.click();
@@ -592,6 +786,13 @@ function setupEditModalEvents() {
   const closeBtn = document.getElementById('close-edit-modal');
   const editForm = document.getElementById('edit-record-form');
 
+  bindStandardNameHelper({
+    productInputId: 'edit-product_name',
+    standardInputId: 'edit-standard_name',
+    selectId: 'edit-standard_name-select',
+    chipsId: 'edit-standard-chips'
+  });
+
   const taxToggle = document.getElementById('edit-toggle-tax');
   const taxCheckbox = document.getElementById('edit-is_tax_included');
   if (taxToggle && taxCheckbox) {
@@ -615,11 +816,14 @@ function setupEditModalEvents() {
   if (editForm) {
     editForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      clearFormErrors(['product_name', 'store_name', 'price', 'confirmed_at', 'memo'], 'edit-err-');
+      clearFormErrors(['product_name', 'standard_name', 'store_name', 'price', 'confirmed_at', 'memo'], 'edit-err-');
 
       const id = document.getElementById('edit-id').value;
+      const productName = document.getElementById('edit-product_name').value;
+      const standardNameInput = document.getElementById('edit-standard_name').value;
       const formData = {
-        product_name: document.getElementById('edit-product_name').value,
+        product_name: productName,
+        standard_name: standardNameInput.trim() || productName.trim(),
         store_name: document.getElementById('edit-store_name').value,
         price: document.getElementById('edit-price').value,
         is_tax_included: document.getElementById('edit-is_tax_included').checked,
@@ -641,6 +845,7 @@ function setupEditModalEvents() {
 
       showToast('価格情報を更新しました');
       editModal?.classList.remove('open');
+      await refreshStandardNameOptions();
       loadMyPostsView();
       loadSearchResults();
     });
@@ -653,6 +858,14 @@ function openEditModal(record) {
 
   document.getElementById('edit-id').value = record.id;
   document.getElementById('edit-product_name').value = record.product_name;
+  const standardVal = (record.standard_name || '').trim() || record.product_name || '';
+  document.getElementById('edit-standard_name').value = standardVal;
+  syncSelectToInput(document.getElementById('edit-standard_name-select'), standardVal);
+  renderFormStandardChips({
+    productInputId: 'edit-product_name',
+    standardInputId: 'edit-standard_name',
+    chipsId: 'edit-standard-chips'
+  });
   document.getElementById('edit-store_name').value = record.store_name;
   document.getElementById('edit-price').value = record.price;
 

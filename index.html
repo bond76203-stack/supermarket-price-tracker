@@ -31,6 +31,8 @@
 
   <!-- Main View Container -->
   <main class="main-container">
+    <!-- Shared Standard Name Datalist (Products Master + Existing standard_name) -->
+    <datalist id="standard-name-options"></datalist>
 
     <!-- Toast Notification Element -->
     <div id="toast" class="toast">
@@ -42,7 +44,7 @@
     <section id="view-search" class="view-section active">
       <div class="search-box">
         <i data-lucide="search" class="search-icon"></i>
-        <input type="text" id="search-input" class="search-input" placeholder="商品名で比較検索（例: 牛乳, 卵, 食パン）" />
+        <input type="text" id="search-input" class="search-input" placeholder="商品名・基本品名で比較検索（例: 牛乳, 卵, 食パン）" />
         <button id="clear-search" class="clear-search-btn" style="display: none;">
           <i data-lucide="x"></i>
         </button>
@@ -62,7 +64,7 @@
           <i data-lucide="scan-line" style="color: var(--primary);"></i>
           チラシ・レシートをAIで読み取り
         </h2>
-        <p class="scan-desc">撮影または画像を選ぶと、商品名と価格を自動で読み取ってまとめて登録できます。</p>
+        <p class="scan-desc">撮影または画像を選ぶと、商品名・基本品名・価格を自動で読み取ってまとめて登録できます。</p>
 
         <label id="scan-select-label" class="scan-select-btn" for="scan-file-input">
           <i data-lucide="camera"></i>
@@ -127,8 +129,31 @@
         <form id="record-form">
           <div class="form-group">
             <label class="form-label" for="product_name">商品名 <span class="required-mark">*</span></label>
-            <input type="text" id="product_name" class="form-input" placeholder="例: ほうれん草, 牛乳 1L" maxlength="100" />
+            <input type="text" id="product_name" class="form-input" placeholder="例: 元気牛乳 1000ml, ほうれん草" maxlength="100" />
             <div id="err-product_name" class="error-text"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="standard_name">
+              基本品名 <span class="label-sub">（底値比較・集約用）</span>
+            </label>
+            <div class="standard-name-controls">
+              <input
+                type="text"
+                id="standard_name"
+                class="form-input"
+                list="standard-name-options"
+                placeholder="例: 牛乳, 卵（空欄時は商品名を補完）"
+                maxlength="100"
+                autocomplete="off"
+              />
+              <select id="standard_name-select" class="form-select standard-name-select" aria-label="基本品名の候補から選択">
+                <option value="">候補から選択</option>
+              </select>
+            </div>
+            <div id="manual-standard-chips" class="form-candidate-chips" style="display: none;"></div>
+            <div class="field-help-text">候補から選ぶか、リストにない場合は新しい基本品名を直接入力できます</div>
+            <div id="err-standard_name" class="error-text"></div>
           </div>
 
           <div class="form-group">
@@ -270,6 +295,29 @@
             <label class="form-label" for="edit-product_name">商品名 <span class="required-mark">*</span></label>
             <input type="text" id="edit-product_name" class="form-input" maxlength="100" />
             <div id="edit-err-product_name" class="error-text"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="edit-standard_name">
+              基本品名 <span class="label-sub">（底値比較・集約用）</span>
+            </label>
+            <div class="standard-name-controls">
+              <input
+                type="text"
+                id="edit-standard_name"
+                class="form-input"
+                list="standard-name-options"
+                placeholder="例: 牛乳, 卵（空欄時は商品名を補完）"
+                maxlength="100"
+                autocomplete="off"
+              />
+              <select id="edit-standard_name-select" class="form-select standard-name-select" aria-label="基本品名の候補から選択">
+                <option value="">候補から選択</option>
+              </select>
+            </div>
+            <div id="edit-standard-chips" class="form-candidate-chips" style="display: none;"></div>
+            <div class="field-help-text">候補から選ぶか、リストにない場合は新しい基本品名を直接入力できます</div>
+            <div id="edit-err-standard_name" class="error-text"></div>
           </div>
 
           <div class="form-group">

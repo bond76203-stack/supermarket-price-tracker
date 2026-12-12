@@ -1,8 +1,14 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { resizeAndConvertToBase64 } from '../utils/imageProcessor.js';
-import { getSupabaseClient, getSupabaseCredentials } from '../supabase.js';
 import { getCurrentUser } from '../auth.js';
-import { createPriceRecordsBulk } from '../records.js';
+import {
+  createPriceRecordsBulk,
+  fetchStandardNameOptions,
+  dedupeStandardNames,
+  suggestMasterCandidates,
+  normalizeStandardNameKey,
+  REPRESENTATIVE_STANDARD_NAMES
+} from '../records.js';
 
 const ANALYZE_ENDPOINT = '/.netlify/functions/analyze-flyer';
 
@@ -28,6 +34,24 @@ export default function ReceiptFlyerScanner({
   const [isSale, setIsSale] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [storeError, setStoreError] = useState('');
+  const [standardNameOptions, setStandardNameOptions] = useState({
+    masterNames: REPRESENTATIVE_STANDARD_NAMES,
+    recordNames: [],
+    allNames: REPRESENTATIVE_STANDARD_NAMES
+  });
+
+  const loadStandardOptions = async () => {
+    const opts = await fetchStandardNameOptions();
+    setStandardNameOptions({
+      masterNames: opts.masterNames?.length ? opts.masterNames : REPRESENTATIVE_STANDARD_NAMES,
+      recordNames: opts.recordNames || [],
+      allNames: opts.allNames?.length ? opts.allNames : REPRESENTATIVE_STANDARD_NAMES
+    });
+  };
+
+  useEffect(() => {
+    loadStandardOptions();
+  }, []);
 
   // ファイル選択 & AI解析
   const handleFileChange = async (e) => {
@@ -47,7 +71,10 @@ export default function ReceiptFlyerScanner({
     setLoadingText('画像を最適化中...');
 
     try {
-      const { imageBase64, mimeType, previewUrl } = await resizeAndConvertToBase64(file);
+      const [{ imageBase64, mimeType, previewUrl }] = await Promise.all([
+        resizeAndConvertToBase64(file),
+        loadStandardOptions()
+      ]);
       setLoadingText('AIが読み取り中...');
 
       const res = await fetch(ANALYZE_ENDPOINT, {
@@ -72,12 +99,34 @@ export default function ReceiptFlyerScanner({
       setIsSale(!isReceipt);
 
       const items = Array.isArray(data.items) && data.items.length > 0
-        ? data.items.map((it) => ({
-            product_name: it.product_name || '',
-            price: it.price !== undefined ? String(it.price) : '',
-            error: false
-          }))
-        : [{ product_name: '', price: '', error: false }];
+        ? data.items.map((it) => {
+            const productName = it.product_name || it.item_name || '';
+            const standardName = (it.standard_name || '').trim();
+            const candidates = Array.isArray(it.standard_name_candidates)
+              ? dedupeStandardNames(it.standard_name_candidates).slice(0, 3)
+              : [];
+            const needsReview = Boolean(it.needs_review) || !standardName;
+            return {
+              product_name: productName,
+              standard_name: standardName,
+              needs_review: needsReview,
+              show_candidates: needsReview || candidates.length > 0,
+              standard_name_candidates: candidates,
+              price: it.price !== undefined ? String(it.price) : '',
+              error: false
+            };
+          })
+        : [
+            {
+              product_name: '',
+              standard_name: '',
+              needs_review: true,
+              show_candidates: true,
+              standard_name_candidates: [],
+              price: '',
+              error: false
+            }
+          ];
 
       setScanResult({
         document_type: isReceipt ? 'receipt' : 'flyer',
@@ -100,7 +149,18 @@ export default function ReceiptFlyerScanner({
     if (!scanResult) return;
     setScanResult((prev) => ({
       ...prev,
-      items: [...prev.items, { product_name: '', price: '', error: false }]
+      items: [
+        ...prev.items,
+        {
+          product_name: '',
+          standard_name: '',
+          needs_review: true,
+          show_candidates: true,
+          standard_name_candidates: [],
+          price: '',
+          error: false
+        }
+      ]
     }));
   };
 
@@ -118,7 +178,31 @@ export default function ReceiptFlyerScanner({
     if (!scanResult) return;
     setScanResult((prev) => {
       const newItems = [...prev.items];
-      newItems[index] = { ...newItems[index], [field]: value, error: false };
+      const current = newItems[index];
+      const next = { ...current, [field]: value, error: false };
+
+      if (field === 'standard_name') {
+        const hasValue = Boolean(String(value || '').trim());
+        next.needs_review = !hasValue;
+        if (!hasValue) next.show_candidates = true;
+      }
+
+      newItems[index] = next;
+      return { ...prev, items: newItems };
+    });
+  };
+
+  // 候補チップまたはプルダウンから基本品名を選択
+  const handleSelectStandardName = (index, value) => {
+    if (!scanResult || !value) return;
+    setScanResult((prev) => {
+      const newItems = [...prev.items];
+      newItems[index] = {
+        ...newItems[index],
+        standard_name: value,
+        needs_review: false,
+        error: false
+      };
       return { ...prev, items: newItems };
     });
   };
@@ -158,15 +242,20 @@ export default function ReceiptFlyerScanner({
     const memo = scanResult.document_type === 'receipt' ? 'AI読み取り（レシート）' : 'AI読み取り（チラシ）';
     const confirmedAt = scanResult.purchase_date || new Date().toISOString().split('T')[0];
 
-    const records = validRows.map((it) => ({
-      product_name: it.product_name.trim(),
-      price: it.price,
-      store_name: storeName,
-      is_tax_included: isTaxIncluded,
-      is_sale: isSale,
-      memo,
-      confirmed_at: confirmedAt
-    }));
+    const records = validRows.map((it) => {
+      const productName = it.product_name.trim();
+      const standardName = (it.standard_name || '').trim() || productName;
+      return {
+        product_name: productName,
+        standard_name: standardName,
+        price: it.price,
+        store_name: storeName,
+        is_tax_included: isTaxIncluded,
+        is_sale: isSale,
+        memo,
+        confirmed_at: confirmedAt
+      };
+    });
 
     try {
       const result = await createPriceRecordsBulk(records);
@@ -188,6 +277,7 @@ export default function ReceiptFlyerScanner({
 
       onToast(`${records.length}件の価格をまとめて登録しました！`);
       setScanResult(null);
+      await loadStandardOptions();
       if (onRegistered) {
         await onRegistered();
       }
@@ -199,8 +289,18 @@ export default function ReceiptFlyerScanner({
     }
   };
 
+  const reviewCount = scanResult
+    ? scanResult.items.filter((it) => it.needs_review || !String(it.standard_name || '').trim()).length
+    : 0;
+
   return (
     <div className="card scan-card" id="scan-card">
+      <datalist id="react-standard-name-options">
+        {standardNameOptions.allNames.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
       <h2 className="scan-title">
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--primary)' }}>
           <path d="M3 7V5a2 2 0 0 1 2-2h2" />
@@ -212,7 +312,7 @@ export default function ReceiptFlyerScanner({
         チラシ・レシートをAIで読み取り
       </h2>
       <p className="scan-desc">
-        撮影または画像を選ぶと、商品名と価格を自動で読み取ってまとめて登録できます。
+        撮影または画像を選ぶと、商品名・基本品名・価格を自動で読み取ってまとめて登録できます。
       </p>
 
       {/* 画像選択ボタン */}
@@ -301,47 +401,169 @@ export default function ReceiptFlyerScanner({
 
           <div className="scan-items-header">
             <span>読み取った商品</span>
-            <span>{scanResult.items.length}件</span>
+            <span>
+              {scanResult.items.length}件
+              {reviewCount > 0 && (
+                <span className="review-count-pill"> 要確認 {reviewCount}件</span>
+              )}
+            </span>
           </div>
 
           <div className="scan-items-list">
-            {scanResult.items.map((it, idx) => (
-              <div key={idx} className="scan-item-row">
-                <input
-                  type="text"
-                  className={`form-input scan-item-name ${it.error ? 'input-error' : ''}`}
-                  placeholder="商品名"
-                  maxLength={100}
-                  value={it.product_name}
-                  onChange={(e) => handleItemChange(idx, 'product_name', e.target.value)}
-                />
-                <div className="scan-item-price-wrap">
-                  <input
-                    type="number"
-                    className={`form-input scan-item-price ${it.error ? 'input-error' : ''}`}
-                    placeholder="価格"
-                    min="1"
-                    step="1"
-                    inputMode="numeric"
-                    value={it.price}
-                    onChange={(e) => handleItemChange(idx, 'price', e.target.value)}
-                  />
-                  <span className="scan-yen">円</span>
+            {scanResult.items.map((it, idx) => {
+              const isNeedsReview = Boolean(it.needs_review) || !String(it.standard_name || '').trim();
+              const currentStdKey = normalizeStandardNameKey(it.standard_name);
+              const aiCandidates = dedupeStandardNames(it.standard_name_candidates || []).slice(0, 3);
+              const aiKeySet = new Set(aiCandidates.map(normalizeStandardNameKey));
+              const masterCandidates = suggestMasterCandidates(
+                it.product_name,
+                it.standard_name,
+                standardNameOptions.masterNames,
+                6
+              ).filter((name) => !aiKeySet.has(normalizeStandardNameKey(name)));
+
+              const matchedSelectValue =
+                standardNameOptions.allNames.find(
+                  (name) => currentStdKey && normalizeStandardNameKey(name) === currentStdKey
+                ) || '';
+
+              return (
+                <div key={idx} className={`scan-item-row ${isNeedsReview ? 'needs-review' : ''}`}>
+                  {isNeedsReview && (
+                    <div className="scan-review-banner" style={{ display: 'flex' }}>
+                      <span className="review-badge">要確認</span>
+                      <span className="review-hint">
+                        基本品名を候補から選択するか、新しく入力してください
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="scan-item-main">
+                    <input
+                      type="text"
+                      className={`form-input scan-item-name ${it.error ? 'input-error' : ''}`}
+                      placeholder="具体的な商品名（例: 元気牛乳 1000ml）"
+                      maxLength={100}
+                      value={it.product_name}
+                      onChange={(e) => handleItemChange(idx, 'product_name', e.target.value)}
+                      aria-label="商品名"
+                    />
+                    <div className="scan-item-price-wrap">
+                      <input
+                        type="number"
+                        className={`form-input scan-item-price ${it.error ? 'input-error' : ''}`}
+                        placeholder="価格"
+                        min="1"
+                        step="1"
+                        inputMode="numeric"
+                        value={it.price}
+                        onChange={(e) => handleItemChange(idx, 'price', e.target.value)}
+                        aria-label="価格（円）"
+                      />
+                      <span className="scan-yen">円</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="scan-item-delete"
+                      onClick={() => handleDeleteItem(idx)}
+                      aria-label="行削除"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3 6h18" />
+                        <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                        <path d="M8 6V4c0-1 1-2 1-2h6c1 0 1 1 1 2v2" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div className="scan-item-standard-row">
+                    <span className="scan-standard-label">基本品名</span>
+                    <div className="scan-standard-controls">
+                      <input
+                        type="text"
+                        className="form-input scan-item-standard"
+                        list="react-standard-name-options"
+                        placeholder="例: 牛乳（空欄時は商品名を使用）"
+                        maxLength={100}
+                        autoComplete="off"
+                        value={it.standard_name}
+                        onChange={(e) => handleItemChange(idx, 'standard_name', e.target.value)}
+                        aria-label="基本品名"
+                      />
+                      <select
+                        className="form-select scan-item-standard-select"
+                        aria-label="基本品名の候補から選択"
+                        value={matchedSelectValue}
+                        onChange={(e) => {
+                          if (e.target.value) handleSelectStandardName(idx, e.target.value);
+                        }}
+                      >
+                        <option value="">候補から選択</option>
+                        {standardNameOptions.allNames.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {(isNeedsReview || it.show_candidates) && (
+                    <div className="scan-candidates-area" style={{ display: 'flex' }}>
+                      {aiCandidates.length > 0 && (
+                        <div className="candidate-chip-group">
+                          <span className="candidate-group-label">AI候補:</span>
+                          <div className="candidate-chips-list">
+                            {aiCandidates.map((cand) => {
+                              const isActive =
+                                Boolean(currentStdKey) &&
+                                normalizeStandardNameKey(cand) === currentStdKey;
+                              return (
+                                <button
+                                  key={cand}
+                                  type="button"
+                                  className={`candidate-chip ai-candidate ${isActive ? 'active' : ''}`}
+                                  onClick={() => handleSelectStandardName(idx, cand)}
+                                >
+                                  {cand}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {masterCandidates.length > 0 && (
+                        <div className="candidate-chip-group">
+                          <span className="candidate-group-label">マスタ候補:</span>
+                          <div className="candidate-chips-list">
+                            {masterCandidates.map((cand) => {
+                              const isActive =
+                                Boolean(currentStdKey) &&
+                                normalizeStandardNameKey(cand) === currentStdKey;
+                              return (
+                                <button
+                                  key={cand}
+                                  type="button"
+                                  className={`candidate-chip master-candidate ${isActive ? 'active' : ''}`}
+                                  onClick={() => handleSelectStandardName(idx, cand)}
+                                >
+                                  {cand}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="candidate-free-hint">
+                        候補にない場合は上の基本品名欄へ直接入力できます
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="scan-item-delete"
-                  onClick={() => handleDeleteItem(idx)}
-                  aria-label="行削除"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3 6h18" />
-                    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-                    <path d="M8 6V4c0-1 1-2 1-2h6c1 0 1 1 1 2v2" />
-                  </svg>
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <button
